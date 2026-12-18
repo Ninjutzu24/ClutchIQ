@@ -48,8 +48,8 @@ checked the page in the browser.
 
 | # | Prompt (short) | What Junie changed | What we had to correct | Evidence |
 |---|---|---|---|---|
-| 1 | Scouting table empty for teams with one short map (e.g. 1UP Esports on Bind) | TODO | TODO | `docs/ai/junie-01.png`, commit TODO |
-| 2 | Tests for the offline assistant (EN/RO) | TODO | TODO | `docs/ai/junie-02.png` |
+| 1 | Rewrite the README and Devpost intro without the chess comparison | New title and intro in README.md and docs/DEVPOST.md | It also renamed the heading of the Devpost helper file; we caught it in review and Junie restored it | commit "Junie: rewrite README…" |
+| 2 | Rebuild review, player review and the assistant from scratch as v2 (tests first) | New clutchiq/v2/ package, 61 new tests (71 total), v1/v2 comparison over 42,500 rounds | It reported a jump in clutches (2,964 → 7,114). We asked for the definition and examples, then checked Haven round 14 (Cloud9 vs NRG) in the replay: it was a real v1 bug | docs/ai/v2-comparison.md, docs/ai/junie-v2-clutch-check.webp, Pull Request #1 |
 | 3 | Full Romanian answers in the assistant | TODO | TODO | `docs/ai/junie-03.png` |
 | 4 | Overlapping name labels in the replay | TODO | TODO | `docs/ai/junie-04.png` |
 | 5 | "Copy VOD notes" button | TODO | TODO | `docs/ai/junie-05.png` |
