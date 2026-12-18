@@ -10,7 +10,8 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import chat, coach, data, playerreview, review, scouting, store, strategy, winprob
+from . import coach, data, scouting, store, strategy, winprob
+from .engine import chat, playerreview, review
 
 WEB = pathlib.Path(__file__).resolve().parent.parent / "web"
 app = FastAPI(title="ClutchIQ", version="1.0")
