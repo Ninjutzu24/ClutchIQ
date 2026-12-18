@@ -5,7 +5,8 @@ from functools import lru_cache
 
 from collections import Counter, defaultdict
 
-from . import review, store, winprob
+from . import store, winprob
+from .engine import review
 
 
 def _pct(a, b):
