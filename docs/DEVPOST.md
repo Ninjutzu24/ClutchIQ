@@ -48,7 +48,8 @@ Utility placement analysis from the GRID ability supplement, live in-match mode,
 3. **Evaluation.** AUC 0.895, log-loss 0.399 (vs 0.690), Brier 0.132, and a 10-bin calibration table (shown in the app).
 4. **Attribution.** The probability swing of a kill goes to the killer (+) and the victim (−). Deaths avenged within 5 s count half. Plants and defuses go to the actor.
 5. **Grades.** ≥35/20/10 percentage points = Brilliant / Great / Good; losses of ≥10/20/35pp = Inaccuracy / Mistake / Blunder.
-6. **Scouting.** Per team and map, over their last N maps: site shares, post-plant and retake conversion, first-duel zones, buy behaviour after pistol losses, and player roles. Rules convert these into counter-strategy, ranked by priority.
+6. **Clutches.** A clutch is a round won after your team was down to its last player (1vX, including 1v1).
+7. **Scouting.** Per team and map, over their last N maps: site shares, post-plant and retake conversion, first-duel zones, buy behaviour after pistol losses, and player roles. Rules convert these into counter-strategy, ranked by priority.
 
 This solves the Category 1 problem (scouting for pro VALORANT coaches) in two ways. It automates the "how do they play this map" sheet, and it points to the exact rounds and decisions to review instead of whole VODs.
 
