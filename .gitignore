@@ -1,0 +1,22 @@
+# Sky's The Limit 2026 hackathon data: licensed, must not be committed
+stl-hackathon-2026-grid-starter/
+*.zst
+*.jsonl
+*.parquet
+*.sqlite
+*.duckdb
+# ClutchIQ derived cache (parsed rounds, trained model) - built locally from the licensed data
+.cache/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.env
+
+# IDE: keep .idea/ and .junie/ (evidence of JetBrains use), drop personal files
+.idea/workspace.xml
+.idea/shelf/
+.idea/usage.statistics.xml
