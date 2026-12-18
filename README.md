@@ -1,13 +1,11 @@
-# ClutchIQ — a chess engine for pro VALORANT
+# ClutchIQ — AI match analyst for pro VALORANT teams
 
 **Category 1 (VAL/GC): VALORANT Tactical Scouting** · Cloud9 × JetBrains *Sky's The Limit* Hackathon 2026
 
-Chess players review a game with an engine: it scores every position and shows exactly which move threw the advantage away. ClutchIQ does the same for professional VALORANT, using official GRID match data.
-
-ClutchIQ is built for **players**, not only analysts. Every number is turned into a sentence and a tip.
+ClutchIQ helps pro VALORANT players and coaches turn match data into clear next steps. Players see where rounds were won or lost and why each death happened, with a concrete tip to try next time. Coaches get a round-by-round review and a game plan against any opponent, backed by match data and expected odds. It is built from official GRID match data.
 
 - **Player review ("what did I do wrong?").** Each player gets their costliest moments and best plays. Every moment is rebuilt on the map: where you died, who killed you, how far your nearest teammate was, the numbers (4v3, spike down) and how much the round's win chance dropped. Each comes with one concrete *try next time* tip, and the patterns across the map are summarised ("8 of your 16 deaths happened with no teammate within 15 m").
-- **Engine evaluation.** A win-probability model trained on 327k in-round moments from 857 pro series scores every moment of every round, like a chess engine's evaluation bar. Kills, deaths, plants and defuses are graded by the swing they caused. Rounds thrown from ≥85% and comebacks are flagged.
+- **Engine evaluation.** A win-probability model trained on 327k in-round moments from 857 pro series scores every moment of every round. Kills, deaths, plants and defuses are graded by the swing they caused. Rounds thrown from ≥85% and comebacks are flagged.
 - **Real map floor plans and round replay.** Map layouts are reconstructed from millions of player positions in the GRID data, with no game art. Rounds replay with a play/scrub bar showing all ten players' last known positions, kills and the spike.
 - **Round replay with moment loops.** Play a round at 1×/2×/4× with a HUD (clock, players alive, spike). Click any moment to loop just the 5 seconds before it, slowly, with the distance to the nearest teammate drawn on the map and a plain-language explanation plus a coaching note.
 - **Strategy Lab.** What works for your team on a map, measured on your real rounds: round win by plant site, retake win by site, value of the first kill, best first-kill spots, win rate by buy. Pick an opponent and you get a **phase-by-phase game plan** (pistol, round 2, gun rounds on attack and defense, key players), each call with its reason and a confidence level, plus expected odds per site on the map ("Attack A: you convert 76% of A plants and NRG retake A only 30% → ≈74%").

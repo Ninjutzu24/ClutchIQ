@@ -3,17 +3,17 @@
 **Category:** Category 1 (VAL/GC): VALORANT Tactical Scouting, Utility Placement & Operator Profiler
 
 **Elevator pitch (≤200 chars):**
-A chess engine for pro VALORANT players: shows each player the exact moments that cost the round, explains why in plain words, and builds a game plan with real odds vs the next opponent.
+ClutchIQ shows pro VALORANT players and coaches where rounds were won or lost, why each death happened, and the game plan to beat any opponent.
 
 ---
 
 ## Inspiration
-Chess players never review a game by counting captured pieces. They run an engine, and it says *move 23 was a blunder, you were winning by +3 before it.* VALORANT coaches still review matches with K/D, ACS and hours of VOD. We wanted the engine.
+Pro VALORANT players and coaches need more than K/D, ACS and hours of VOD to understand a match. We built ClutchIQ to show which rounds were won or lost, explain why each death happened, and turn opponent tendencies into a game plan.
 
 ## What it does
 ClutchIQ replays every round of a professional match from official GRID data through a win-probability engine, then explains it to the people who play.
 - **Player review.** Each player gets their 5 costliest moments and 3 best plays. Each moment is drawn on the map (you, the killer, your nearest teammate) and explained in one sentence ("It was 2v2 with the spike planted. s0m killed you from 14 m. No teammate was near you. Win chance 61% → 19%."), followed by one *try next time* tip. Repeated patterns are summarised at the top.
-- **Engine evaluation.** The team's win chance through the whole map, round by round. Thrown rounds and comebacks are flagged.
+- **Engine evaluation.** A win-probability model shows the team's win chance through the whole map, round by round. Thrown rounds and comebacks are flagged.
 - **Round replay.** A map floor plan reconstructed from millions of real player positions (no game art), with play/scrub, all ten players, kills and the spike.
 - **Strategy Lab.** What works and what doesn't for your team on a map, counted on your real rounds. Against a chosen opponent it builds a game plan with expected round-win odds per site.
 - **Scouting.** Opponent tendencies (sites, retakes, first duels, eco habits, Operator threat, entry player) become counter-strategy.
@@ -57,7 +57,7 @@ This solves the Category 1 problem (scouting for pro VALORANT coaches) in two wa
 ## Video script (≤ 3:00)
 | Time | Show | Say |
 |---|---|---|
-| 0:00–0:15 | Title, then the chess.com review screen idea (drawn by you, not a screenshot) | "Chess players review games with an engine. VALORANT coaches still use K/D. We built the engine." |
+| 0:00–0:15 | Title, then a match review screen | "ClutchIQ shows VALORANT players and coaches where rounds were won or lost, why each death happened, and how to prepare for the next opponent." |
 | 0:15–0:45 | Matches list → open Cloud9 vs NRG Lotus | "ClutchIQ replays every round of official GRID data through a win-probability model…" |
 | 0:45–1:20 | Eval graph, then the player table with grades | "Every kill, death and plant is graded by how much it swung the round." |
 | 1:20–1:50 | Click a thrown round, step through events on the map | "Round 5: 98% to win, lost. Here is the exact death that threw it." |
