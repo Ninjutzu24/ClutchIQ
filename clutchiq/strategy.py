@@ -9,7 +9,8 @@ from functools import lru_cache
 
 from collections import defaultdict
 
-from . import review, scouting, store, winprob
+from . import scouting, store, winprob
+from .engine import review
 
 MIN_N = 4
 
