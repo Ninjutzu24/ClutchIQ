@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClutchIQ — the review engine for pro VALORANT players</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<aside class="side">
+  <a class="brand" href="#/"><span class="logo">◆</span><span>Clutch<b>IQ</b></span></a>
+  <nav>
+    <a href="#/" data-nav="home"><span class="ico">▦</span>Matches</a>
+    <a href="#/players" data-nav="players"><span class="ico">◉</span>Players</a>
+    <a href="#/lab" data-nav="lab"><span class="ico">✦</span>Strategy Lab</a>
+    <a href="#/scout" data-nav="scout"><span class="ico">⌖</span>Scouting</a>
+    <a href="#/about" data-nav="about"><span class="ico">?</span>How it works</a>
+  </nav>
+  <div class="side-foot"><div id="status"></div>Match data provided by GRID.<br>Not endorsed by Riot Games.<br>Callouts: valorant-api.com</div>
+</aside>
+<div class="main">
+  <header class="topbar">
+    <button id="back" class="iconbtn" title="Back">←</button>
+    <div id="crumbs" class="crumbs"></div>
+  </header>
+  <main id="app"></main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
