@@ -52,6 +52,8 @@ pull request. We read every diff, ran the tests and checked the page in the brow
 | 4 | Team compositions from the data only (no outside game knowledge, no agent images) | `clutchiq/comps.py`, Compositions card in Scouting, Expected comp in the Strategy Lab, a new assistant intent in EN/RO; 16 new tests (87 total) | We checked NRG on Lotus against the agents shown in a real match replay | TODO: screenshots, commit |
 | 5 | Make the assistant a real conversation (memory, follow-ups, rules) | Chat memory (last 10 messages), "why?" / "are you sure?" / "and on Haven?" follow-ups in EN/RO, system prompt, engine label | See the three measured iterations below | Pull Request #2 |
 | 6 | Hide the back arrow on top-level pages; make the chat window resizable | Back arrow fixed at once; drag handles, saved size, gap between robot and chat | Resize did not work with a real mouse while Junie's headless tests passed (5 px hit zones over the shadow). We reported it twice with screenshots and dropped the maximize button we had asked for; Junie diagnosed it and made a 32 px grip | commit "Junie: drag-to-resize chat window…" |
+| 7 | Quick start for judges, run in parallel in **JetBrains Air** (two agent sessions, each in its own git worktree) | Before the credits ran out, Junie tested a fresh clone like a judge would and found real problems: on a fresh Windows `python` opens the Microsoft Store (use the `py` launcher), the README said `cd clutchiq`, tests pass without the GRID data (199 pass, 7 skip), a 150-series build takes about 92 s, and a real-data test failed on the smaller cache (fixed in `tests/test_assistant.py`) | Both sessions stopped with "Insufficient account balance": our JetBrains AI credits were used up. The setup scripts, README section and CI workflow were then finished with Claude (outside the IDE), using its findings, and tested on a fresh clone | `setup.ps1`, `setup.sh`, `.github/workflows/tests.yml` |
+| 8 | Empty Players table in Scouting for teams with one short map | Done with Claude, outside the IDE (no Junie credits left): threshold made relative to the rounds analysed, plus a "small sample" warning and a test | Checked on 1UP Esports on Bind: the table now lists their 5 players | commit "Scouting: player threshold scales with small samples" |
 
 ### The most interesting task: making the assistant trustworthy (task 5)
 We wanted the in-app assistant to feel like a real AI, not a menu, without inventing statistics.
@@ -78,6 +80,7 @@ Junie reported every failure itself, with numbers, which is how we chose the fin
 - **Guidelines file = shared memory.** `.junie/guidelines.md` stopped Junie from touching the
   licensed data and made it write tests without being asked each time.
 - **Branches for big tasks, one session per task.** Diffs stayed small enough to review.
+- **Credits are a real budget.** We used Claude Opus 5.5 on High for every task and ran out of JetBrains AI credits three weeks before the deadline (they renew every 30 days). Next time: big models only for big tasks, Eco mode and a smaller model for the small ones.
 - **What did not work:** a local 7B model is not reliable enough to reword statistics, and
   Junie's headless browser tests passed while the real mouse resize failed. Both were found by
   testing ourselves, and both changed the design.

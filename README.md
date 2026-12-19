@@ -1,5 +1,7 @@
 # ClutchIQ — AI match analyst for pro VALORANT teams
 
+[![tests](https://github.com/Ninjutzu24/ClutchIQ/actions/workflows/tests.yml/badge.svg)](https://github.com/Ninjutzu24/ClutchIQ/actions/workflows/tests.yml)
+
 **Category 1 (VAL/GC): VALORANT Tactical Scouting** · Cloud9 × JetBrains *Sky's The Limit* Hackathon 2026
 
 ClutchIQ helps pro VALORANT players and coaches turn match data into clear next steps. Players see where rounds were won or lost and why each death happened, with a concrete tip to try next time. Coaches get a round-by-round review and a game plan against any opponent, backed by match data and expected odds. It is built from official GRID match data.
@@ -15,7 +17,29 @@ ClutchIQ helps pro VALORANT players and coaches turn match data into clear next 
 
 ![review](docs/screenshot-review.png)
 
-## Run it
+## Quick start for judges
+
+You need Python 3.11+ and Git. The GRID data is licensed, so it is not in this repo: clone it next to ClutchIQ.
+
+```
+git clone https://github.com/cloud9esports/stl-hackathon-2026-grid-starter.git   # ~3 GB, a few minutes
+git clone https://github.com/Ninjutzu24/ClutchIQ.git
+cd ClutchIQ
+```
+
+Then one command builds everything and starts the app:
+
+| | Windows (PowerShell) | macOS / Linux |
+|---|---|---|
+| Quick build (150 most recent series) | `powershell -ExecutionPolicy Bypass -File .\setup.ps1` | `./setup.sh` |
+| Full build (all 857 series) | `powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Full` | `./setup.sh --full` |
+| Another port | add `-Port 8010` | `PORT=8010 ./setup.sh` |
+
+Open http://localhost:8000. Timings on a fresh clone: installing requirements about 1-3 minutes, quick build about 1.5-3 minutes, full build about 5-15 minutes. A good first page: **Matches → Cloud9 vs NRG (2025-08-30) → Haven**, then **Round replay → round 14**.
+
+The scripts create `.venv`, install `requirements.txt`, check that the GRID data is where they expect it (or in `STL_DATA_DIR`), build the local cache and start the server. On Windows they use the `py` launcher, because on a fresh machine `python` can open the Microsoft Store instead.
+
+## Run it (step by step)
 
 Requirements: Python 3.11+ and about 3 GB of disk for the data clone.
 
@@ -25,7 +49,8 @@ git clone https://github.com/cloud9esports/stl-hackathon-2026-grid-starter.git
 #    (or only VALORANT: git clone --filter=blob:none --sparse ... && git sparse-checkout set val meta)
 
 # 2. ClutchIQ
-cd clutchiq
+git clone https://github.com/Ninjutzu24/ClutchIQ.git
+cd ClutchIQ
 python -m venv .venv && .venv\Scripts\activate      # Windows   (macOS/Linux: source .venv/bin/activate)
 pip install -r requirements.txt
 
@@ -36,7 +61,7 @@ python -m clutchiq.build
 python -m clutchiq          # open http://localhost:8000
 ```
 
-If the data lives elsewhere, set `STL_DATA_DIR=/path/to/stl-hackathon-2026-grid-starter`. Run the tests with `pytest`.
+If the data lives elsewhere, set `STL_DATA_DIR=/path/to/stl-hackathon-2026-grid-starter`. Run the tests with `pytest`. GitHub Actions runs them on every push without the GRID data (the tests that need it are skipped).
 
 **Data license:** the GRID data and everything derived from it (`.cache/`) are git-ignored and never committed. Judges use their own copy of the starter repo.
 
