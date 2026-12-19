@@ -327,7 +327,7 @@ function expandTracks(tracks, info, mask) {
 const AGENT_ROLE = { jett: "D", raze: "D", reyna: "D", phoenix: "D", neon: "D", yoru: "D", iso: "D", waylay: "D",
   sova: "I", breach: "I", skye: "I", kayo: "I", fade: "I", gekko: "I", tejo: "I",
   omen: "C", brimstone: "C", viper: "C", astra: "C", harbor: "C", clove: "C",
-  sage: "S", cypher: "S", killjoy: "S", chamber: "S", deadlock: "S", vyse: "S" };
+  sage: "S", cypher: "S", killjoy: "S", chamber: "S", deadlock: "S", vyse: "S", veto: "S" };   // same table as clutchiq/v2/roles.py
 const agentAbbr = (a) => (a || "?").replace(/[^a-z]/gi, "").slice(0, 2).toUpperCase();
 
 class Replay {
@@ -748,7 +748,7 @@ async function viewAbout() {
   <li><b>Explain.</b> For every death: distance to the nearest teammate, trade or not, numbers, spike. That becomes one sentence and one tip.</li>
   <li><b>Plan.</b> Rounds are counted by plant site, retake, first-kill spot and buy, then turned into a phase-by-phase game plan against a specific opponent.</li>
   <li><b>Comps.</b> A composition is the five agents a team's players actually played on a map in the data, nothing else. Anything seen in fewer than 3 games is marked as a small sample.</li>
-  <li><b>Ask.</b> The assistant answers using those same numbers. It remembers the last 10 messages, so you can ask “why?”, “are you sure?” (it tells you the sample size) or “and on Haven?”. Each answer shows which engine wrote it: Claude, Ollama, or the offline engine.</li></ol>
+  <li><b>Ask.</b> The assistant answers using those same numbers. When ClutchIQ knows the answer (plans, rounds, players, picks, comps, “who is their duelist?”, and follow-ups like “why?”, “are you sure?” or “and on Haven?”) it shows its own text, word for word, with no AI model. Common concepts (trades, economy, roles, retakes…) come from a short built-in glossary, marked as general VALORANT knowledge. Only other questions go to an AI model (Claude or Ollama), which must use ClutchIQ's tools; a check throws away any reply with a number that is not in the data, and if Ollama needs more than 60 s the offline engine answers. It remembers the last 10 messages, and each answer shows who wrote it.</li></ol>
   <p class="sub">Map floor plans are drawn from where players actually stood. Team badges are generated monograms. No game art or third-party logos are used.</p>
   <h2>Is the model honest? Checked on matches it never saw</h2><table><tr><th>Predicted</th><th class="n">Average prediction</th><th class="n">What actually happened</th><th class="n">Moments</th></tr>
   ${m.calibration.map(c => `<tr><td>${(c[0] * 100).toFixed(0)}–${(c[0] * 100 + 10).toFixed(0)}%</td><td class="n">${pct(c[1], 1)}</td><td class="n">${pct(c[2], 1)}</td><td class="n">${c[3]}</td></tr>`).join("")}</table></div>`;
@@ -759,8 +759,19 @@ let HIST = [];
 const HIST_MAX = 10;   // messages of memory sent with each question, so "why?" or "and on Haven?" work
 function engineLabel(res) {
   const name = res.engine || { claude: "Claude", "local-llm": "Local model", offline: "Offline" }[res.source] || res.source;
-  if (res.source === "offline") return "Answered by the offline engine (no AI model running)";
-  return `Answered by ${name}${res.model ? ` · ${res.model}` : ""}`;
+  if (res.mode === "facts") {
+    if (res.intent === "glossary") return "Answered by ClutchIQ's glossary (general VALORANT knowledge, no AI model)";
+    if (["greeting", "thanks", "joke", "capabilities"].includes(res.intent)) return "Answered by ClutchIQ";
+    return "Answered by ClutchIQ from the match data (no AI model needed)";
+  }
+  if (res.source === "offline") {
+    const by = res.rejected_engine, why = {
+      guard: `${by}'s reply had a number that is not in the data (${(res.unverified || []).join(", ")}), so it was discarded`,
+      timeout: `${by} took too long`, error: `${by} failed` }[res.fallback];
+    return why ? `Answered by the offline engine · ${why}` : "Answered by the offline engine (no AI model running)";
+  }
+  const how = { general: " · general knowledge", tools: " · using ClutchIQ tools" }[res.mode] || "";
+  return `Answered by ${name}${res.model ? ` · ${res.model}` : ""}${how}`;
 }
 function initChat() {
   const face = (cls) => `<div class="bot ${cls}"><i class="ant"></i><div class="head"><div class="visor"><div class="eyes"><i></i><i></i></div><div class="mouth"></div></div></div></div>`;
@@ -811,7 +822,14 @@ async function send(text) {
   const box = $("#cmsgs");
   box.insertAdjacentHTML("beforeend", `<div class="msg me">${esc(text)}</div><div class="msg ai thinking"><div class="typing"><span></span><span></span><span></span></div><div class="tstat">Thinking…</div></div>`);
   box.scrollTop = box.scrollHeight; $("#cin").value = ""; $("#orb").classList.add("busy");
-  let k = 0; const tick = setInterval(() => { const t = $(".thinking .tstat", box); if (t) t.textContent = THINK[k++ % THINK.length]; }, 1100);
+  // with a model running: "Thinking with Ollama… 12 s" (the server falls back to the offline engine after its time budget)
+  let k = 0, eng = null; const t0 = Date.now();
+  api("/api/chat/engine").then(e => { eng = e.engine !== "Offline" ? e : null; thinkText(); }).catch(() => {});
+  const thinkText = () => { const t = $(".thinking .tstat", box); if (!t) return;
+    if (!eng) { t.textContent = THINK[k++ % THINK.length]; return; }
+    const s = Math.round((Date.now() - t0) / 1000);
+    t.textContent = eng.timeout && s >= eng.timeout ? `${eng.engine} is taking too long, switching to the offline engine…` : `Thinking with ${eng.engine}… ${s} s`; };
+  const tick = setInterval(thinkText, 1000);
   let q = text;
   try {
     if (/most important round/i.test(text) && STATE.ctx.series_id) {

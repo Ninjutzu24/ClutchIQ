@@ -4,7 +4,8 @@ The web app sends the last messages of the chat. A follow-up is answered by re-r
 question (not an earlier follow-up) with the current screen context:
 - "why?" / "de ce?"                -> the reasons behind that answer (the evidence of its intent);
 - "are you sure?" / "ești sigur?"  -> the sample it is based on and how much to trust it;
-- "and on Haven?" / "și pe Haven?" -> the same question again with the new map, team, player or round.
+- "and on Haven?" / "și pe Haven?" -> the same question again with the new map, team, player or round;
+- "what about their duelist?"     -> a role question about the team of that question (when no team is named).
 The reply is in the language of the follow-up.
 """
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 
-from . import intents, nlu, tools
+from . import glossary, intents, nlu, roles, tools
 from .intents import Reply
 from .nlu import Catalog, Query
 from .texts import L
@@ -31,12 +32,15 @@ CARRY_MAX_WORDS = 6
 
 
 def kind(q: Query) -> str | None:
-    """'why', 'sure', 'carry' (same question, other entity) or None for a new question."""
+    """'why', 'sure', 'carry' (same question, other entity), 'role' (a role of the team asked about before)
+    or None for a new question."""
     bare = not (q.teams or q.player or q.map_named or q.round_n is not None)
     if bare and re.fullmatch(WHY, q.low):
         return "why"
     if bare and re.fullmatch(SURE, q.low):
         return "sure"
+    if roles.role_in(q) and not intents.role_team(q) and not glossary.is_general(q):
+        return "role"
     if not bare and re.match(CARRY, q.low) and len(q.low.split()) <= CARRY_MAX_WORDS:
         return "carry"
     return None
@@ -49,11 +53,11 @@ def previous_question(history, ctx: dict, catalog: Catalog) -> Query | None:
     for text in reversed(asked):
         q = nlu.parse(text, ctx, catalog)
         k = kind(q)
-        if k == "carry":
-            carries.append(q)
+        if k in ("carry", "role"):
+            carries.append((k, q))
         elif k is None:
-            for c in reversed(carries):            # oldest change first
-                q = carry(q, c)
+            for k, c in reversed(carries):         # oldest change first
+                q = carry(q, c) if k == "carry" else with_team(q, c)
             return q
     return None
 
@@ -75,6 +79,13 @@ def carry(prev: Query, q: Query) -> Query:
     if q.round_n is not None:
         changes["round_n"] = q.round_n
     return replace(prev, **changes)
+
+
+def with_team(prev: Query, q: Query) -> Query:
+    """The role question `q` about the teams (and map, unless `q` names one) of the earlier question `prev`."""
+    them = prev.them or (prev.teams[0] if prev.teams else None)
+    return replace(q, teams=list(prev.teams), us=q.us or prev.us, them=them,
+                   map=q.map if q.map_named else prev.map, map_named=q.map_named or prev.map_named)
 
 
 def _confidence(ev: intents.Evidence, t: dict) -> list:
@@ -100,6 +111,8 @@ def respond(q: Query, history, catalog: Catalog) -> Reply | None:
     prev = previous_question(history, q.ctx, catalog)
     if k == "carry":
         return intents.respond(carry(prev, q)) if prev else None
+    if k == "role":
+        return intents.respond(with_team(prev, q)) if prev else None
     if prev is None:
         return _no_previous(q)
     ev = intents.evidence_for(replace(prev, lang=q.lang))
