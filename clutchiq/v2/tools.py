@@ -5,7 +5,7 @@ comes from the engine. Unknown names come back as {"error": ...} instead of rais
 """
 from __future__ import annotations
 
-from .. import scouting, store, strategy
+from .. import comps, scouting, store, strategy
 from . import playerreview, review
 from .explain import explain_death
 from .nlu import Catalog
@@ -13,6 +13,11 @@ from .nlu import Catalog
 
 def catalog() -> Catalog:
     return Catalog.from_index(store.index())
+
+
+def confidence(n) -> str:
+    """How much a sample can be trusted, with the Strategy Lab's rule: 15+ high, 6-14 medium, else low."""
+    return "high" if n >= 15 else "medium" if n >= 6 else "low"
 
 
 def map_stats(team_id: str) -> dict:
@@ -86,6 +91,16 @@ def tool_scout(team, map_name=None):
         | {"players": rep["players"][:6]}
 
 
+def tool_comps(team, map_name=None):
+    tid = catalog().team_id(team)
+    if not tid:
+        return {"error": f"unknown team {team}"}
+    rep = comps.team_comps(tid, map_name or None)
+    if not rep["games"]:
+        return {"error": f"no games for {catalog().team_name(tid)}" + (f" on {map_name}" if map_name else "")}
+    return {**rep, "comps": rep["comps"][:5], "players": rep["players"][:8]}
+
+
 def tool_game_plan(us, them, map_name):
     cat = catalog()
     a, b = cat.team_id(us), cat.team_id(them)
@@ -94,7 +109,9 @@ def tool_game_plan(us, them, map_name):
     p = strategy.game_plan(a, b, map_name)
     if p.get("error"):
         return p
-    return {k: p[k] for k in ("phases", "attack_plan", "defense_plan", "works", "fails")}
+    sample = {"map": p["map"], "us_maps": p["us"]["games"], "them_maps": p["them"]["games"],
+              "confidence": confidence(min(p["us"]["games"], p["them"]["games"]))}
+    return {k: p[k] for k in ("phases", "attack_plan", "defense_plan", "works", "fails")} | {"sample": sample}
 
 
 def tool_map_pool(team):
@@ -129,7 +146,11 @@ TOOLS = {
                       {"series_id": "string", "game_id": "string", "round_n": "integer", "team_id": "string"}),
     "scout": (tool_scout, "Opponent tendencies and counter plan. team = name or id; map_name optional.",
               {"team": "string", "map_name": "string"}),
-    "game_plan": (tool_game_plan, "Phase-by-phase plan (pistol, round 2, gun rounds, key players) for team `us` vs `them` on a map.",
+    "comps": (tool_comps, "A team's agent compositions (5 agents, games, maps won, last date) and each player's agent pool, "
+                          "counted from the agents actually played. team = name or id; map_name optional (per-map breakdown when empty).",
+              {"team": "string", "map_name": "string"}),
+    "game_plan": (tool_game_plan, "Phase-by-phase plan (pistol, round 2, gun rounds, key players) for team `us` vs `them` on a map. "
+                                  "Each phase has a `why` (the data behind it) and a `confidence`; `sample` gives the maps used.",
                   {"us": "string", "them": "string", "map_name": "string"}),
     "map_pool": (tool_map_pool, "A team's maps played and win rate per map (for picks and bans).", {"team": "string"}),
     "player_profile": (tool_player_profile, "A player's form and habits across recent maps. player = name or id.",

@@ -9,7 +9,7 @@ from functools import lru_cache
 
 from collections import defaultdict
 
-from . import scouting, store, winprob
+from . import comps, scouting, store, winprob
 from .engine import review
 
 MIN_N = 4
@@ -273,7 +273,8 @@ def _game_plan(us, them, map_name, limit=30):
             f"Your highest impact on {map_name.title()} ({mine['impact']:+.1f} per round).", "medium")
     return {"us": {"id": us, "name": ours["name"], "games": ours["games"]}, "them": {"id": them, "name": th["name"], "games": th["games"], "record": th["record"]},
             "map": map_name, "phases": phases, "attack_plan": mu["attack_plan"], "defense_plan": mu["defense_plan"],
-            "works": ours["works"], "fails": ours["fails"], "their_players": th["players"][:6]}
+            "works": ours["works"], "fails": ours["fails"], "their_players": th["players"][:6],
+            "expected_comp": comps.expected_comp(us, them, map_name)}
 
 
 def them_name(th):

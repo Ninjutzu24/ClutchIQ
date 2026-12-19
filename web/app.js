@@ -421,12 +421,22 @@ class Replay {
     const sw = W / cam.z; g.drawImage(this.base, cam.x * W - sw / 2, cam.y * W - sw / 2, sw, sw, 0, 0, W, W);
     const col = (pid) => r.players[pid]?.team === F ? "#2fb5ff" : "#ff5a6a";
     const z = Math.min(1.5, Math.sqrt(cam.z)), S = s * z;
+    const pos = this.positions(T), screenPos = {}, labelSets = { names: [], weapons: [], abilities: [], dead: [] };
+    for (const [pid, p] of Object.entries(pos)) screenPos[pid] = P(p.x, p.y);
+    const R = 13 * S, crowdRadius = 3 * R, crowded = new Set();
+    for (const [pid, [x, y]] of Object.entries(screenPos)) {
+      let nearby = 0;
+      for (const [other, [ox, oy]] of Object.entries(screenPos)) if (other !== pid && Math.hypot(x - ox, y - oy) <= crowdRadius) nearby++;
+      if (nearby >= 2) crowded.add(pid);
+    }
     // utility casts (last 2.5 s)
     for (const u of r.util || []) {
       if (u.t > T || T - u.t > 2.5 || !u.pos) continue;
       const [x, y] = P(...u.pos), k = (T - u.t) / 2.5;
       g.globalAlpha = 1 - k; g.strokeStyle = col(u.player); g.lineWidth = 2 * S; g.beginPath(); g.arc(x, y, (12 + 26 * k) * S, 0, 7); g.stroke();
-      g.fillStyle = "#e8eef6"; g.font = `600 ${11 * S}px Inter`; g.textAlign = "center"; g.fillText((u.ability || "ability").replace(/-/g, " "), x, y + (30 + 20 * k) * S); g.globalAlpha = 1;
+      const nearby = Object.values(screenPos).filter(([px, py]) => Math.hypot(x - px, y - py) <= crowdRadius).length;
+      if (!crowded.has(u.player) && nearby <= 2) labelSets.abilities.push({ text: (u.ability || "ability").replace(/-/g, " "), x, y: y + (30 + 20 * k) * S, h: 11 * S, dir: 1, font: `600 ${11 * S}px Inter`, color: "#e8eef6", alpha: 1 - k });
+      g.globalAlpha = 1;
     }
     // trails (last 4 s)
     for (const [pid, tr] of Object.entries(this.tracks)) {
@@ -443,7 +453,7 @@ class Replay {
         if (e.kpos && age < 2.5) { const [kx, ky] = P(...e.kpos); g.strokeStyle = col(e.killer); g.globalAlpha = 1 - age / 2.5; g.lineWidth = 3.5 * S; g.setLineDash([10 * S, 6 * S]); g.beginPath(); g.moveTo(kx, ky); g.lineTo(vx, vy); g.stroke(); g.setLineDash([]); g.globalAlpha = 1; }
         if (age < 0.6) { g.strokeStyle = "#fff"; g.globalAlpha = 1 - age / 0.6; g.lineWidth = 3; g.beginPath(); g.arc(vx, vy, (10 + 40 * age) * S, 0, 7); g.stroke(); g.globalAlpha = 1; }
         cross(g, vx, vy, col(e.victim), 9 * S, age < 1.5 ? 1 : 0.55);
-        g.globalAlpha = age < 1.5 ? 0.9 : 0.45; g.fillStyle = "#cfd9e6"; g.font = `${11 * S}px Inter`; g.textAlign = "center"; g.fillText(r.players[e.victim]?.name || "", vx, vy + 22 * S); g.globalAlpha = 1;
+        labelSets.dead.push({ text: r.players[e.victim]?.name || "", x: vx, y: vy + 22 * S, h: 11 * S, dir: 1, font: `${11 * S}px Inter`, color: "#cfd9e6", alpha: age < 1.5 ? 0.9 : 0.45 });
       }
     }
     // spike
@@ -455,7 +465,6 @@ class Replay {
       if (sp.defusing) { g.strokeStyle = "#2fb5ff"; g.lineWidth = 4 * S; const k = Math.min(1, (T - sp.defusing[0]) / 7); g.beginPath(); g.arc(x, y, 32 * S, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * k); g.stroke(); }
     } else if (sp.ground && sp.ground[0] != null) { const [x, y] = P(...sp.ground); spike(g, x, y, S * 0.8); g.fillStyle = "#ffc94d"; g.font = `700 ${10 * S}px Inter`; g.textAlign = "center"; g.fillText("dropped", x, y + 20 * S); }
     // players
-    const pos = this.positions(T);
     if (this.moment && this.moment.e.type === "kill" && T >= this.moment.e.t - 0.05 && this.moment.e.vpos) {
       const [vx, vy] = P(...this.moment.e.vpos); g.strokeStyle = "#ffc94d"; g.lineWidth = 3 * S; g.beginPath(); g.arc(vx, vy, 26 * S, 0, 7); g.stroke();
     }
@@ -468,16 +477,20 @@ class Replay {
           g.fillStyle = "rgba(10,15,22,.85)"; g.fillRect(lx - w / 2, ly - 12 * s, w, 22 * s); g.fillStyle = "#fff"; g.textAlign = "center"; g.fillText(txt, lx, ly + 4 * s); } }
     }
     for (const [pid, p] of Object.entries(pos)) {
-      const [x, y] = P(p.x, p.y), pl = r.players[pid], R = 13 * S;
+      const [x, y] = screenPos[pid], pl = r.players[pid];
       g.globalAlpha = p.age > 8 ? 0.6 : 1;
       g.fillStyle = "#0a0f16"; g.beginPath(); g.arc(x, y, R + 3 * S, 0, 7); g.fill();
       g.fillStyle = col(pid); g.beginPath(); g.arc(x, y, R, 0, 7); g.fill();
       g.fillStyle = "#04121d"; g.font = `800 ${11 * S}px Inter`; g.textAlign = "center"; g.fillText(agentAbbr(pl?.agent), x, y + 4 * S);
-      g.fillStyle = "#fff"; g.font = `700 ${12 * S}px Inter`; g.fillText(pl?.name || "", x, y - R - 6 * S);
-      g.fillStyle = "#9fb3c8"; g.font = `${10 * S}px Inter`; g.fillText(pl?.weapon || "", x, y + R + 12 * S);
+      labelSets.names.push({ text: pl?.name || "", x, y: y - R - 6 * S, h: 12 * S, dir: -1, font: `700 ${12 * S}px Inter`, color: "#fff", alpha: p.age > 8 ? 0.6 : 1 });
+      if (!crowded.has(pid)) labelSets.weapons.push({ text: pl?.weapon || "", x, y: y + R + 12 * S, h: 10 * S, dir: 1, font: `${10 * S}px Inter`, color: "#9fb3c8", alpha: p.age > 8 ? 0.6 : 1 });
       if (sp.carrier === pid) spike(g, x + R + 4 * S, y - R + 2 * S, S * 0.6);
       g.globalAlpha = 1;
     }
+    const labels = declutterLabels([...labelSets.names, ...labelSets.weapons, ...labelSets.abilities, ...labelSets.dead], (text, font) => { g.font = font; return g.measureText(text).width; });
+    g.textAlign = "center";
+    for (const label of labels) { g.globalAlpha = label.alpha; g.fillStyle = label.color; g.font = label.font; g.fillText(label.text, label.x, label.y); }
+    g.globalAlpha = 1;
     // HUD, kill feed, roster
     const alive = (t) => Object.keys(r.players).filter(pid => r.players[pid].team === t && !(this.deaths[pid] != null && this.deaths[pid] <= T)).length;
     $(".clock", this.el).innerHTML = sp.planted ? `<span style="color:var(--warn)">▲ ${Math.max(0, 45 - (T - sp.planted.t)).toFixed(0)}s</span>` : fmtClock(T);
@@ -524,6 +537,17 @@ function dot(g, x, y, col, label, s = 1, faded) {
 }
 function cross(g, x, y, col, sz = 7, a = 1) { g.globalAlpha = a; g.strokeStyle = col; g.lineWidth = 3; g.beginPath(); g.moveTo(x - sz, y - sz); g.lineTo(x + sz, y + sz); g.moveTo(x + sz, y - sz); g.lineTo(x - sz, y + sz); g.stroke(); g.globalAlpha = 1; }
 function spike(g, x, y, s = 1) { g.fillStyle = "#ffc94d"; g.beginPath(); g.moveTo(x, y - 12 * s); g.lineTo(x + 11 * s, y + 8 * s); g.lineTo(x - 11 * s, y + 8 * s); g.fill(); }
+function declutterLabels(labels, measure) {
+  const placed = [];
+  for (const label of labels) {
+    const width = measure(label.text, label.font), h = label.h;
+    const overlaps = (y) => placed.some(p => label.x - width / 2 < p.x + p.width / 2 && label.x + width / 2 > p.x - p.width / 2 && y > p.y - p.h && y - h < p.y);
+    let attempts = 0;
+    while (attempts < 8 && overlaps(label.y)) { label.y += label.dir * h; attempts++; }
+    placed.push({ x: label.x, y: label.y, width, h });
+  }
+  return labels;
+}
 function drawSnapshot(c, map, snap, F) {
   const P = drawBase(c, map, { noLabels: true }); if (!P) return;
   const g = c.getContext("2d"), v = snap.find(s => s.role === "victim");
@@ -602,6 +626,26 @@ async function viewProfile(pid) {
   bindLinks();
 }
 
+/* ---------- team compositions: only the agents each player played in the data (names, no agent art) ---------- */
+const agentName = (a) => String(a || "").split(/([/ -])/).map(cap).join("");
+const smallTag = (x) => x.small_sample ? `<span class="pill small" title="Seen in fewer than 3 games: a hint, not a habit">small sample</span>` : "";
+const compPills = (agents) => `<div class="comp">${agents.map(a => `<span class="pill ag">${esc(agentName(a))}</span>`).join("")}</div>`;
+const compRow = (c) => `<div class="comprow">${compPills(c.agents)}<div class="sub">${c.games} map${c.games === 1 ? "" : "s"} · won ${c.won} (${pct(c.win_rate)}) · last ${esc(c.last)}${smallTag(c)}</div></div>`;
+function agentPools(players) {
+  if (!players.length) return "<span class='sub'>–</span>";
+  return `<table class="pools"><tr><th>Player</th><th>Agents played · maps · win rate</th></tr>${players.map(p => `<tr class="clk" data-href="#/profile/${p.id}"><td><b>${esc(p.name)}</b><div class="sub">${p.games} map${p.games === 1 ? "" : "s"}</div></td>
+    <td>${p.agents.map(a => `<span class="pill ${a.small_sample ? "faint" : "ag"}" title="${a.maps} map(s), won ${a.won}${a.small_sample ? " · small sample" : ""}">${esc(agentName(a.agent))} · ${a.maps} · ${pct(a.win_rate)}</span>`).join("")}</td></tr>`).join("")}</table>
+    <div class="sub" style="margin-top:6px;font-size:12px">Faded = fewer than 3 maps (small sample).</div>`;
+}
+function expectedCompCard(E) {
+  const th = E.them, us = E.us, m = cap(E.map);
+  return `<div class="card"><h2>Expected comp</h2>
+    ${th.comp ? `<div class="sub" style="margin-bottom:4px">${esc(th.name)}'s most played comp on ${m}: ${th.comp.games} of their ${th.games} maps (${pct(th.comp.share)})</div>${compRow(th.comp)}
+      ${th.alternatives.length ? `<h3 style="margin-top:12px">Also seen</h3>${th.alternatives.map(compRow).join("")}` : ""}`
+      : `<div class="sub">No full comp of ${esc(th.name)} on ${m} in the data.</div>`}
+    <h3 style="margin-top:14px">Your comps on ${m}</h3>${us.comps.map(compRow).join("") || `<div class="sub">No full comp of ${esc(us.name)} on ${m} in the data.</div>`}</div>`;
+}
+
 /* ================= Strategy Lab ================= */
 async function viewLab(q) {
   const team = q.team || STATE.team || "", them = q.them || "", map = q.map || "lotus", tab = q.tab || "plan";
@@ -632,7 +676,7 @@ async function viewLab(q) {
   if (tab === "plan") {
     el.innerHTML = `<div class="grid g32"><div class="card">${P.phases.map(p => `<div class="phase"><div><div class="ph">${esc(p.phase)}</div><span class="sidetag ${p.side}">${p.side === "both" ? "general" : p.side}</span></div>
       <div><div class="call">${esc(p.call)}</div><div class="why">Why: ${esc(p.why)}<span class="conf ${p.confidence}">● ${p.confidence} confidence</span></div></div></div>`).join("")}</div>
-      <div><div class="card"><h2>AI coach notes</h2><div id="pbrief" class="brief"><div class="sub" style="margin-bottom:10px">Turns the plan into the briefing you read to the team.</div><button id="pbtn">Write the briefing</button></div></div>
+      <div>${P.expected_comp ? expectedCompCard(P.expected_comp) : ""}<div class="card" style="margin-top:${P.expected_comp ? 16 : 0}px"><h2>AI coach notes</h2><div id="pbrief" class="brief"><div class="sub" style="margin-bottom:10px">Turns the plan into the briefing you read to the team.</div><button id="pbtn">Write the briefing</button></div></div>
       <div class="card" style="margin-top:16px"><h2>Ask about this matchup</h2>${[`What should we do on pistol vs ${P.them.name}?`, `How do we beat ${P.them.name} on ${cap(map)}?`, `What works for us on ${cap(map)}?`].map(t => `<div class="chip" style="margin-bottom:8px;display:inline-block" data-ask="${esc(t)}">${esc(t)}</div>`).join(" ")}</div></div></div>`;
     q1("#pbtn").onclick = async () => { q1("#pbrief").innerHTML = `<div class="typing"><span></span><span></span><span></span></div>`; const b = await api(`/api/plan/brief?us=${team}&them=${them}&map=${map}`); q1("#pbrief").innerHTML = md(b.text) + `<div class="sub" style="margin-top:8px">source: ${b.source === "llm" ? "AI model" : "ClutchIQ rules engine"}</div>`; };
     qa("[data-ask]").forEach(c => c.onclick = () => openChat(c.dataset.ask));
@@ -672,7 +716,7 @@ async function viewScout(q) {
   q1("#go").onclick = () => location.hash = `#/scout?team=${q1("#st").value}&map=${q1("#sm").value}`;
   if (!team) return;
   q1("#sres").innerHTML = `<div class="loading">Scouting…</div>`;
-  const rep = await api(`/api/scout/${team}?map=${map}`);
+  const [rep, C] = await Promise.all([api(`/api/scout/${team}?map=${map}`), api(`/api/comps/${team}?map=${map}`)]);
   setCtx({ opponent_id: team, opponent: rep.name, map });
   if (!rep.games) { q1("#sres").innerHTML = `<div class="card">No games for this team${map ? " on " + map : ""}.</div>`; return; }
   const A = rep.attack, D = rep.defense, E = rep.economy;
@@ -681,10 +725,13 @@ async function viewScout(q) {
   <div class="row" style="gap:14px;margin:6px 0 16px">${teamBadge(rep.name, 56)}<div><h1 style="margin:0">${esc(rep.name)}</h1><div class="sub">${rep.games} recent maps${map ? " on " + cap(map) : ""} · record ${rep.record.won}-${rep.record.lost}</div></div></div>
   <div class="card"><h2>How to beat them</h2>${rep.game_plan.map(p => `<div class="phase" style="grid-template-columns:110px 1fr"><span class="sidetag ${p.side}" style="height:fit-content">${p.side === "both" ? "general" : p.side === "attack" ? "you attack" : "you defend"}</span><div class="call" style="font-weight:500">${esc(p.text)}</div></div>`).join("")}</div>
   <div class="grid g3" style="margin-top:16px">
-    <div class="card"><h2>Overview</h2><div class="kv"><span>Attack rounds won</span><b>${pct(A.round_win)}</b><span>Defense rounds won</span><b>${pct(D.round_win)}</b><span>Force after losing pistol</span><b>${pct(E.force_after_pistol_loss)}</b></div>
-      ${rep.comps.length ? `<h3 style="margin-top:14px">Usual comp</h3>${rep.comps[0].agents.map(a => `<span class="pill">${esc(a)}</span>`).join(" ")}` : ""}</div>
+    <div class="card"><h2>Overview</h2><div class="kv"><span>Attack rounds won</span><b>${pct(A.round_win)}</b><span>Defense rounds won</span><b>${pct(D.round_win)}</b><span>Force after losing pistol</span><b>${pct(E.force_after_pistol_loss)}</b></div></div>
     <div class="card"><h2>When they attack</h2>${A.sites.map(s => `<div style="margin-bottom:9px"><div class="kv"><span>Plant <b>${esc(s.site)}</b> (${s.plants})</span><b>${pct(s.share)}</b></div><div class="bar"><i style="width:${(s.share || 0) * 100}%"></i></div><div class="sub">win ${pct(s.post_plant_win)} after planting</div></div>`).join("")}<h3 style="margin-top:10px">They win first fights at</h3>${zl(A.first_kill_zones)}</div>
     <div class="card"><h2>When they defend</h2>${D.retakes.map(s => `<div class="kv"><span>Retake <b>${esc(s.site)}</b> (${s.rounds})</span><b>${pct(s.retake_win)}</b></div>`).join("")}<h3 style="margin-top:10px">Their picks come from</h3>${zl(D.first_kill_zones)}<h3 style="margin-top:10px">They die first at</h3>${zl(D.first_death_zones)}</div></div>
+  <div class="card" style="margin-top:16px"><h2>Compositions</h2><div class="grid g2">
+    <div>${map ? `<h3>Most played comps on ${cap(map)} <span class="sub">(${C.games} maps)</span></h3>${C.comps.slice(0, 5).map(compRow).join("") || "<span class='sub'>No full comp in the data.</span>"}`
+      : `<h3>Most played comps per map <span class="sub">(last ${C.games} maps)</span></h3>${C.by_map.map(m => `<div style="margin-top:10px"><b>${cap(m.map)}</b> <span class="sub">${m.games} map${m.games === 1 ? "" : "s"}</span>${m.comps.slice(0, 2).map(compRow).join("")}</div>`).join("") || "<span class='sub'>No full comp in the data.</span>"}`}</div>
+    <div><h3>Player agent pools${map ? " on " + cap(map) : ""}</h3>${agentPools(C.players.slice(0, 7))}</div></div></div>
   <div class="card" style="margin-top:16px"><h2>Players</h2><table><tr><th>Player</th><th class="n">Rating</th><th class="n">First duels</th><th class="n">Op kills</th><th class="n">Clutches</th></tr>
     ${rep.players.map(p => `<tr class="clk" data-href="#/profile/${p.id}"><td><b>${esc(p.name)}</b> <span class="sub">${esc(p.agents.join(", "))}</span></td><td class="n">${badge(ratingOf(p.impact))}</td><td class="n">${p.opening_kills}W · ${p.opening_deaths}L</td><td class="n">${p.op_kills}</td><td class="n">${p.clutches}</td></tr>`).join("")}</table></div>`;
   bindLinks();
@@ -700,7 +747,8 @@ async function viewAbout() {
   <li><b>Evaluate.</b> A model trained on ${m.train_states.toLocaleString()} moments estimates each team's chance to win the round (AUC ${m.auc}).</li>
   <li><b>Explain.</b> For every death: distance to the nearest teammate, trade or not, numbers, spike. That becomes one sentence and one tip.</li>
   <li><b>Plan.</b> Rounds are counted by plant site, retake, first-kill spot and buy, then turned into a phase-by-phase game plan against a specific opponent.</li>
-  <li><b>Ask.</b> The assistant answers using those same numbers.</li></ol>
+  <li><b>Comps.</b> A composition is the five agents a team's players actually played on a map in the data, nothing else. Anything seen in fewer than 3 games is marked as a small sample.</li>
+  <li><b>Ask.</b> The assistant answers using those same numbers. It remembers the last 10 messages, so you can ask “why?”, “are you sure?” (it tells you the sample size) or “and on Haven?”. Each answer shows which engine wrote it: Claude, Ollama, or the offline engine.</li></ol>
   <p class="sub">Map floor plans are drawn from where players actually stood. Team badges are generated monograms. No game art or third-party logos are used.</p>
   <h2>Is the model honest? Checked on matches it never saw</h2><table><tr><th>Predicted</th><th class="n">Average prediction</th><th class="n">What actually happened</th><th class="n">Moments</th></tr>
   ${m.calibration.map(c => `<tr><td>${(c[0] * 100).toFixed(0)}–${(c[0] * 100 + 10).toFixed(0)}%</td><td class="n">${pct(c[1], 1)}</td><td class="n">${pct(c[2], 1)}</td><td class="n">${c[3]}</td></tr>`).join("")}</table></div>`;
@@ -708,6 +756,12 @@ async function viewAbout() {
 
 /* ================= Assistant (draggable orb) ================= */
 let HIST = [];
+const HIST_MAX = 10;   // messages of memory sent with each question, so "why?" or "and on Haven?" work
+function engineLabel(res) {
+  const name = res.engine || { claude: "Claude", "local-llm": "Local model", offline: "Offline" }[res.source] || res.source;
+  if (res.source === "offline") return "Answered by the offline engine (no AI model running)";
+  return `Answered by ${name}${res.model ? ` · ${res.model}` : ""}`;
+}
 function initChat() {
   const face = (cls) => `<div class="bot ${cls}"><i class="ant"></i><div class="head"><div class="visor"><div class="eyes"><i></i><i></i></div><div class="mouth"></div></div></div></div>`;
   document.body.insertAdjacentHTML("beforeend", `<div id="orb" title="Ask ClutchIQ">${face("")}</div>
@@ -773,8 +827,8 @@ async function send(text) {
     $("#orb").classList.add("talk"); $("#chat .bot.mini")?.classList.add("talk");
     await typewrite(el, res.answer, box);
     $("#orb").classList.remove("talk"); $("#chat .bot.mini")?.classList.remove("talk");
-    el.insertAdjacentHTML("beforeend", `<div class="src">${{ claude: "Claude", "local-llm": "local AI model", offline: "ClutchIQ engine" }[res.source] || res.source}</div>`);
-    HIST.push({ role: "user", content: q }, { role: "assistant", content: res.answer }); HIST = HIST.slice(-8);
+    el.insertAdjacentHTML("beforeend", `<div class="src">${esc(engineLabel(res))}</div>`);
+    HIST.push({ role: "user", content: q }, { role: "assistant", content: res.answer }); HIST = HIST.slice(-HIST_MAX);
   } catch (e) { clearInterval(tick); const t = $(".thinking", box); if (t) t.innerHTML = "Something went wrong: " + esc(e.message); }
   $("#orb").classList.remove("busy");
   box.scrollTop = box.scrollHeight;

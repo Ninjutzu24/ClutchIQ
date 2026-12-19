@@ -10,7 +10,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import coach, data, scouting, store, strategy, winprob
+from . import coach, comps, data, scouting, store, strategy, winprob
 from .engine import chat, playerreview, review
 
 WEB = pathlib.Path(__file__).resolve().parent.parent / "web"
@@ -106,6 +106,11 @@ def review_brief(series_id: str, game_id: str, focus: str | None = None):
 @app.get("/api/scout/{team_id}")
 def scout(team_id: str, map: str | None = None, limit: int = 30, exclude: str | None = None):
     return scouting.scout(team_id, map or None, limit, exclude)
+
+
+@app.get("/api/comps/{team_id}")
+def team_comps(team_id: str, map: str | None = None, limit: int = 40):
+    return comps.team_comps(team_id, map or None, limit)
 
 
 @app.get("/api/scout/{team_id}/brief")

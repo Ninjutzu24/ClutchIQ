@@ -53,6 +53,8 @@ The assistant uses the first engine it finds:
 
 LLM engines answer **through ClutchIQ's analysis functions** (tool calling: match summary, player moments, round explanation, scouting, game plan, map pool, player profile), so every number they quote comes from the engine.
 
+**Conversation memory.** The chat sends its last 10 messages with every question, so follow-ups work: "why?" / "de ce?" gives the reasons behind the last plan or explanation, "are you sure?" / "ești sigur?" gives the sample size and a confidence level, and "and on Haven?" / "și pe Haven?" repeats the last question on another map, team or player. The offline engine handles these too (`clutchiq/v2/followup.py`). Questions it cannot answer get one honest sentence and three suggestions for the page you are on. Under each answer the chat shows which engine wrote it (Claude, Ollama or offline). To replay 10 sample conversations on whichever engine is running: `python scripts/try_conversations.py`.
+
 ## How it works
 
 ```

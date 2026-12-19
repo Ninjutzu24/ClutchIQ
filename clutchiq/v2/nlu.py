@@ -24,7 +24,7 @@ COMMON_WORDS = {
 _RO_CHARS = re.compile(r"[ăâîșțşţ]")
 _RO_STRONG = re.compile(r"\b(salut|bun[aă]|mersi|merci|mul[țt]umesc|mul[țt]umim|cum|unde|hart[aă]|h[aă]r[țt]i|rund[aă]|explic[aă]|"
                         r"gre[șs]it|batem|bate[mț]i?|[îi]mpotriva|alegem|ban[aă]m|glum[aă]|spune|juc[aă]tor(ul)?|echipa|echipei|"
-                        r"meciul|strategie|suntem|putem|po[țt]i|vreau|ajut[aă]?)\b")
+                        r"meciul|strategie|suntem|putem|po[țt]i|vreau|ajut[aă]?|sigur[aă]?|e[șs]ti|dece)\b")
 _RO_WEAK = re.compile(r"\b(ce|si|și|sa|să|eu|noi|pe|de|cu|la|ne|ni|lor|contra)\b")
 _ROUND = re.compile(r"\b(?:round|runda|rundă|r)\s*#?(\d{1,2})\b")
 _WE_ARE = re.compile(r"\b(?:we are|we're|suntem|noi suntem|as)\s+$")
