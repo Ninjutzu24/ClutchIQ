@@ -60,6 +60,8 @@ function route() {
   const parts = path.split("/").filter(Boolean);
   const nav = { review: "home", player: "home", profile: "players" }[parts[0]] || parts[0] || "home";
   $$(".side nav a").forEach(a => a.classList.toggle("on", a.dataset.nav === nav));
+  // back only makes sense on pages opened from a top-level page (a match, a player, a profile)
+  $("#back").classList.toggle("hidden", !["review", "player", "profile"].includes(parts[0]));
   V = document.createElement("div"); V.className = "fade";
   V.innerHTML = `<div class="loading">Running the engine…</div>`;
   $("#app").replaceChildren(V);
@@ -755,6 +757,15 @@ async function viewAbout() {
 }
 
 /* ================= Assistant (draggable orb) ================= */
+const CHAT_MIN = { w: 320, h: 360 }, CHAT_NARROW = 600;   // at or below CHAT_NARROW px the chat is always full width
+const CHAT_DEF = { w: 440, h: 600 }, CHAT_GAP = 14, CHAT_PAD = 8;   // gap to the robot, margin to the window edges
+const ORB_W = 70, ORB_H = 78;
+const RZ_CURSOR = { n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize", nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize" };
+function loadChatSize() {
+  try { const s = JSON.parse(localStorage.getItem("ciq_chat") || "null"); return { w: +s?.w || CHAT_DEF.w, h: +s?.h || CHAT_DEF.h }; }
+  catch { return { ...CHAT_DEF }; }
+}
+function saveChatSize(s) { try { localStorage.setItem("ciq_chat", JSON.stringify({ w: s.w, h: s.h })); } catch { /* storage full or blocked: size just isn't remembered */ } }
 let HIST = [];
 const HIST_MAX = 10;   // messages of memory sent with each question, so "why?" or "and on Haven?" work
 function engineLabel(res) {
@@ -776,7 +787,8 @@ function engineLabel(res) {
 function initChat() {
   const face = (cls) => `<div class="bot ${cls}"><i class="ant"></i><div class="head"><div class="visor"><div class="eyes"><i></i><i></i></div><div class="mouth"></div></div></div></div>`;
   document.body.insertAdjacentHTML("beforeend", `<div id="orb" title="Ask ClutchIQ">${face("")}</div>
-  <div id="chat" class="hidden"><div class="chead">${face("mini")}<div><b>Clutch</b><div class="cstat"><i></i><span id="cctx">ready</span></div></div><button class="x" id="cclose" title="Close">×</button></div>
+  <div id="chat" class="hidden">${["n", "s", "e", "w"].map(d => `<div class="rz edge ${d}" data-d="${d}"></div>`).join("")}<div class="rz grip" title="Drag to resize"></div>
+  <div class="chead">${face("mini")}<div><b>Clutch</b><div class="cstat"><i></i><span id="cctx">ready</span></div></div><button class="x" id="cclose" title="Close">×</button></div>
   <div id="cmsgs"><div class="msg ai">Hey, I'm <b>Clutch</b> 👋 I read every round of 857 pro matches. Ask me about a round, a player's mistakes, picks & bans, or how to beat a team — in English or Română.</div></div>
   <div id="cchips"></div><form id="cform"><input id="cin" placeholder="Ask Clutch anything…" autocomplete="off"><button title="Send">➤</button></form></div>`);
   const orb = $("#orb"), chat = $("#chat");
@@ -790,11 +802,59 @@ function initChat() {
   orb.addEventListener("pointerup", () => { if (!drag) return; orb.classList.remove("dragging");
     if (drag.moved < 6) toggleChat(); else { x = x + 31 < innerWidth / 2 ? 14 : innerWidth - 76; place(); localStorage.setItem("ciq_orb", JSON.stringify({ x, y })); if (!chat.classList.contains("hidden")) setTimeout(posChat, 360); }
     drag = null; });
-  window.addEventListener("resize", place);
-  const posChat = () => { const w = Math.min(420, innerWidth - 24), h = Math.min(580, innerHeight - 40);
-    let cx = x + 31 < innerWidth / 2 ? x + 74 : x - w - 12; cx = Math.min(Math.max(12, cx), innerWidth - w - 12);
-    let cy = Math.min(Math.max(20, y + 62 - h), innerHeight - h - 20); chat.style.left = cx + "px"; chat.style.top = cy + "px";
-    chat.style.transformOrigin = x + 31 < innerWidth / 2 ? "bottom left" : "bottom right"; };
+  window.addEventListener("resize", () => { place(); if (!chat.classList.contains("hidden")) posChat(); });
+  // size: the user drags the edges away from the robot (plus one grip in the far corner); remembered in localStorage.
+  // The chat sits beside the robot, CHAT_GAP px away, aligned with its bottom (or its top when the robot is in the upper half).
+  const size = loadChatSize(), grip = $(".rz.grip", chat);
+  const narrow = () => innerWidth <= CHAT_NARROW;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+  const setRect = (l, t, w, h) => Object.assign(chat.style, { left: l + "px", top: t + "px", width: w + "px", height: h + "px" });
+  const posChat = () => {
+    const P = CHAT_PAD, G = CHAT_GAP, orbRight = x + ORB_W / 2 >= innerWidth / 2, orbLow = y + ORB_H / 2 >= innerHeight / 2;
+    let l, t, w, h, fv, fh = "";
+    if (narrow()) {   // full width, above the robot (below it when there is more room there)
+      const above = y - G - P, below = innerHeight - (y + ORB_H + G) - P, up = above >= below;
+      l = P; w = innerWidth - 2 * P;
+      h = Math.min(Math.max(CHAT_MIN.h, size.h), Math.max(0, up ? above : below));
+      t = up ? y - G - h : y + ORB_H + G; fv = up ? "n" : "s";
+    } else {
+      const room = orbRight ? x - G - P : innerWidth - (x + ORB_W + G) - P;
+      w = Math.min(Math.max(CHAT_MIN.w, size.w), Math.max(0, room));
+      l = orbRight ? x - G - w : x + ORB_W + G; fh = orbRight ? "w" : "e";
+      const b = Math.min(y + ORB_H, innerHeight - P), tt = Math.max(y, P);
+      h = Math.min(Math.max(CHAT_MIN.h, size.h), orbLow ? b - P : innerHeight - P - tt);
+      t = orbLow ? b - h : tt; fv = orbLow ? "n" : "s";
+    }
+    const free = fv + fh;   // e.g. "nw": top edge, left edge and the top-left grip
+    $$(".rz.edge", chat).forEach(el => el.hidden = !free.includes(el.dataset.d));
+    grip.hidden = !fh; grip.dataset.d = free; chat.dataset.grip = fh ? free : "";
+    chat.classList.toggle("narrow", narrow());
+    chat.style.transformOrigin = `${orbLow ? "bottom" : "top"} ${orbRight ? "right" : "left"}`;
+    setRect(l, t, w, h); };
+  $$(".rz", chat).forEach(hd => hd.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    try { hd.setPointerCapture(e.pointerId); } catch { /* window listeners below still track the pointer */ }
+    const d = hd.dataset.d, sx = e.clientX, sy = e.clientY, P = CHAT_PAD, wide = !narrow();
+    const l0 = parseFloat(chat.style.left), t0 = parseFloat(chat.style.top);
+    const r0 = l0 + parseFloat(chat.style.width), b0 = t0 + parseFloat(chat.style.height);
+    const root = document.documentElement; root.style.setProperty("--rzc", RZ_CURSOR[d]); root.classList.add("chat-resizing");
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      const dx = ev.clientX - sx, dy = ev.clientY - sy; let l = l0, t = t0, r = r0, b = b0;
+      if (d.includes("w")) l = clamp(l0 + dx, P, r0 - CHAT_MIN.w);
+      if (d.includes("e")) r = clamp(r0 + dx, l0 + CHAT_MIN.w, innerWidth - P);
+      if (d.includes("n")) t = clamp(t0 + dy, P, b0 - CHAT_MIN.h);
+      if (d.includes("s")) b = clamp(b0 + dy, t0 + CHAT_MIN.h, innerHeight - P);
+      setRect(l, t, r - l, b - t); };
+    const end = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      removeEventListener("pointermove", move); removeEventListener("pointerup", end); removeEventListener("pointercancel", end);
+      root.classList.remove("chat-resizing");
+      if (wide) size.w = Math.round(parseFloat(chat.style.width));
+      size.h = Math.round(parseFloat(chat.style.height)); saveChatSize(size); posChat(); };
+    addEventListener("pointermove", move); addEventListener("pointerup", end); addEventListener("pointercancel", end);
+  }));
   window.toggleChat = () => { chat.classList.toggle("hidden"); if (!chat.classList.contains("hidden")) { posChat(); $("#cin").focus(); $("#orbtip")?.remove(); } };
   window.openChat = (qq) => { if (chat.classList.contains("hidden")) toggleChat(); if (qq) send(qq); };
   $("#cclose").onclick = () => chat.classList.add("hidden");

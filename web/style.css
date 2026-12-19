@@ -214,11 +214,33 @@ tr.clk{cursor:pointer}tr.clk:hover td{background:var(--panel2)}
 .bot.mini .eyes{gap:6px}.bot.mini .eyes i{width:5px;height:7px}.bot.mini .mouth{width:8px;height:2px}
 #orbtip{position:fixed;z-index:49;background:linear-gradient(135deg,#16324b,#111a25);border:1px solid #2a5577;border-radius:14px;padding:10px 14px;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,.45);animation:fade .3s}
 #orbtip.clickable{cursor:pointer}#orbtip .go{display:block;margin-top:6px;color:var(--c9);font-weight:800}
-#chat{position:fixed;z-index:51;width:440px;max-width:calc(100vw - 24px);height:600px;max-height:calc(100vh - 40px);background:linear-gradient(180deg,rgba(20,34,52,.97),rgba(12,19,29,.98));backdrop-filter:blur(10px);border:1px solid #2a4664;border-radius:22px;display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(0,0,0,.6),0 0 0 1px rgba(47,181,255,.08);animation:pop .22s cubic-bezier(.2,.9,.3,1.2)}
+#chat{position:fixed;z-index:51;width:440px;max-width:100vw;height:600px;max-height:100vh;background:linear-gradient(180deg,rgba(20,34,52,.97),rgba(12,19,29,.98));backdrop-filter:blur(10px);border:1px solid #2a4664;border-radius:22px;display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(0,0,0,.6),0 0 0 1px rgba(47,181,255,.08);animation:pop .22s cubic-bezier(.2,.9,.3,1.2)}
 @keyframes pop{from{opacity:0;transform:scale(.85)}to{opacity:1;transform:scale(1)}}
 .chead{display:flex;gap:12px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line);background:linear-gradient(90deg,rgba(47,181,255,.15),transparent);border-radius:22px 22px 0 0}
 .cstat{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut)}.cstat i{width:7px;height:7px;border-radius:50%;background:var(--good);box-shadow:0 0 6px var(--good)}
 .chead .x{margin-left:auto;background:transparent;color:var(--mut);font-size:22px;padding:0 8px}
+.chead .x:hover{color:var(--txt)}
+/* resizable chat: only the edges away from the robot can be dragged, plus one visible grip in the far corner */
+#chat .rz{position:absolute;z-index:5;touch-action:none;user-select:none}
+#chat .rz[hidden]{display:none}
+.rz.n,.rz.s{left:30px;right:30px;height:14px;cursor:ns-resize}.rz.n{top:-7px}.rz.s{bottom:-7px}
+.rz.e,.rz.w{top:30px;bottom:30px;width:14px;cursor:ew-resize}.rz.e{right:-7px}.rz.w{left:-7px}
+.rz.edge:after{content:"";position:absolute;border-radius:2px;background:var(--c9);opacity:0;transition:opacity .15s}
+.rz.n:after,.rz.s:after{left:0;right:0;top:6px;height:2px}.rz.e:after,.rz.w:after{top:0;bottom:0;left:6px;width:2px}
+.rz.edge:hover:after{opacity:.75}
+.rz.grip{width:32px;height:32px;border-radius:50%;transition:background .15s}
+.rz.grip[data-d=nw]{left:-2px;top:-2px;cursor:nwse-resize}.rz.grip[data-d=se]{right:-2px;bottom:-2px;cursor:nwse-resize}
+.rz.grip[data-d=ne]{right:-2px;top:-2px;cursor:nesw-resize}.rz.grip[data-d=sw]{left:-2px;bottom:-2px;cursor:nesw-resize}
+.rz.grip:after{content:"";position:absolute;width:15px;height:15px;border:0 solid #6cb6ec;opacity:.9;transition:border-color .15s}
+.rz.grip[data-d=nw]:after{left:9px;top:9px;border-top-width:3px;border-left-width:3px;border-top-left-radius:8px}
+.rz.grip[data-d=ne]:after{right:9px;top:9px;border-top-width:3px;border-right-width:3px;border-top-right-radius:8px}
+.rz.grip[data-d=sw]:after{left:9px;bottom:9px;border-bottom-width:3px;border-left-width:3px;border-bottom-left-radius:8px}
+.rz.grip[data-d=se]:after{right:9px;bottom:9px;border-bottom-width:3px;border-right-width:3px;border-bottom-right-radius:8px}
+.rz.grip:hover{background:rgba(47,181,255,.16)}.rz.grip:hover:after,html.chat-resizing .rz.grip:after{border-color:var(--c9);opacity:1}
+#chat[data-grip=nw] .chead{padding-left:38px}#chat[data-grip=ne] .chead{padding-right:38px}
+#chat[data-grip=sw] #cform{padding-left:38px}#chat[data-grip=se] #cform{padding-right:38px}
+#chat.narrow .rz.edge:after{left:50%;right:auto;width:44px;margin-left:-22px;height:4px;top:5px;background:#6cb6ec;opacity:.85}
+html.chat-resizing,html.chat-resizing *{cursor:var(--rzc)!important;user-select:none!important}
 #cmsgs{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
 .msg{padding:11px 14px;border-radius:16px;max-width:88%;line-height:1.55;animation:fade .2s;font-size:14px}
 .msg.me{align-self:flex-end;background:linear-gradient(135deg,#1f6fb0,#18507a);border-bottom-right-radius:5px}
