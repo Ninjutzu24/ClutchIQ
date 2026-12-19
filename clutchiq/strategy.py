@@ -191,6 +191,46 @@ def game_plan(us, them, map_name, limit=30):
     return _game_plan(us, them, map_name, limit)
 
 
+# The sentences of the game plan: a call (what to do) and a why (the data) per phase. Each phase keeps the template
+# keys and the already formatted args, so the assistant can write it in another language with the same numbers
+# (v2/texts.py).
+PHASE_TEXT = {
+    "pistol_defense": "Expect {them} to hit {site}. Put 3 on {site}, keep 2 for info elsewhere.",
+    "pistol_defense_why": "{site} in {n} of their {total} planted pistol attacks.",
+    "pistol_attack": "Hit {site} together and plant fast.",
+    "pistol_attack_why": "Their {site} retake wins only {retake} ({n} rounds).",
+    "anti_force": "Anti-force: buy armor, play close angles and stay together. Don't take long-range duels for free.",
+    "anti_force_why": "They force-buy {force} of the time after losing a pistol.",
+    "they_save": "They usually save: take map control and gather info, but don't over-commit utility.",
+    "they_save_why": "They force only {force} of the time after losing a pistol.",
+    "force_buy": "Force-buy: it pays off for you.",
+    "full_save": "Save fully and come back with a full buy in round 3.",
+    "force_why": "Your force buys win {won}/{n} ({rate}).",
+    "default_site": "Default to {site} (expected round win ≈ {expected}).",
+    "default_site_contest": "Default to {site} (expected round win ≈ {expected}). "
+                            "Start rounds by contesting {zone}, where their defenders lose the first duel most.",
+    "default_site_why": "You convert {post} of {site} plants; they retake {site} {retake}.",
+    "clear_zone": "Clear {zone} with utility before anyone peeks it.",
+    "clear_zone_why": "{n} of their opening picks on defense come from there.",
+    "stack_site": "They go {site} in {share} of their plants: stack it and hold.",
+    "light_site": "They go {site} in {share} of their plants: play it a bit lighter and retake with utility.",
+    "post_plant_why": "Their post-plant on {site} wins {post}.",
+    "post_plant_retake_why": "Their post-plant on {site} wins {post}; your retake there wins {retake}.",
+    "no_dry_duels": "Don't take dry duels in {zone}: hold it with a crossfire or utility.",
+    "no_dry_duels_why": "They win most opening fights there ({n}).",
+    "late_hit": "They hit late: don't rotate on the first sound, wait for real info.",
+    "fast_hit": "They hit fast: keep rotations short and utility ready early.",
+    "plant_time_why": "Their average plant comes at {t}s.",
+    "star": "{name} ({agents}) is their difference maker. Avoid their usual spots ({zones}) and always fight them with a trade partner.",
+    "star_why": "Impact {impact} per round over {rounds} rounds.",
+    "operator": "{name} is their Operator: smoke or flash their angles ({zones}) before crossing.",
+    "operator_no_zones": "{name} is their Operator: smoke or flash their angles (long sightlines) before crossing.",
+    "operator_why": "{kills} Operator kills.",
+    "our_star": "Build rounds around {name}: give them the first duel with support.",
+    "our_star_why": "Your highest impact on {map} ({impact} per round).",
+}
+
+
 @lru_cache(maxsize=128)
 def _game_plan(us, them, map_name, limit=30):
     mu = matchup(us, them, map_name, limit)
@@ -199,78 +239,72 @@ def _game_plan(us, them, map_name, limit=30):
     A, D, E = th["attack"], th["defense"], th["economy"]
     phases = []
 
-    def add(phase, side, call, why, conf):
-        phases.append({"phase": phase, "side": side, "call": call, "why": why, "confidence": conf})
+    def add(phase, side, call, why, conf, **args):
+        phases.append({"phase": phase, "side": side, "call": PHASE_TEXT[call].format(**args), "why": PHASE_TEXT[why].format(**args),
+                       "confidence": conf, "keys": [call, why], "args": args})
 
     conf = lambda n: "high" if n >= 15 else "medium" if n >= 6 else "low"
+    pct = lambda x: f"{x:.0%}"
     # pistols
     ps = A.get("pistol_sites") or {}
     if ps:
         site, n = max(ps.items(), key=lambda kv: kv[1])
         tot = sum(ps.values())
-        add("Pistol round", "defense", f"Expect {them_name(th)} to hit {site}. Put 3 on {site}, keep 2 for info elsewhere.",
-            f"{site} in {n} of their {tot} planted pistol attacks.", conf(tot))
+        add("Pistol round", "defense", "pistol_defense", "pistol_defense_why", conf(tot), them=them_name(th), site=site, n=n, total=tot)
     if mu["attack_plan"]:
         best = mu["attack_plan"][0]
-        add("Pistol round", "attack", f"Hit {best['site']} together and plant fast.",
-            f"Their {best['site']} retake wins only {best['their_retake']:.0%} ({best['their_n']} rounds).", conf(best["their_n"]))
+        add("Pistol round", "attack", "pistol_attack", "pistol_attack_why", conf(best["their_n"]),
+            site=best["site"], retake=pct(best["their_retake"]), n=best["their_n"])
     # round 2
     f = E.get("force_after_pistol_loss")
     if f is not None and E.get("pistol_lost", 0) >= 2:
         if f >= 0.5:
-            add("Round 2 (you won pistol)", "both", "Anti-force: buy armor, play close angles and stay together. Don't take long-range duels for free.",
-                f"They force-buy {f:.0%} of the time after losing a pistol.", conf(E["pistol_lost"]))
+            add("Round 2 (you won pistol)", "both", "anti_force", "anti_force_why", conf(E["pistol_lost"]), force=pct(f))
         else:
-            add("Round 2 (you won pistol)", "both", "They usually save: take map control and gather info, but don't over-commit utility.",
-                f"They force only {f:.0%} of the time after losing a pistol.", conf(E["pistol_lost"]))
+            add("Round 2 (you won pistol)", "both", "they_save", "they_save_why", conf(E["pistol_lost"]), force=pct(f))
     force = next((b for b in ours["buy"] if b["key"] == "force"), None)
     if force and force["n"] >= 4:
-        add("Round 2 (you lost pistol)", "both",
-            "Force-buy: it pays off for you." if force["rate"] >= 0.35 else "Save fully and come back with a full buy in round 3.",
-            f"Your force buys win {force['won']}/{force['n']} ({force['rate']:.0%}).", conf(force["n"]))
+        add("Round 2 (you lost pistol)", "both", "force_buy" if force["rate"] >= 0.35 else "full_save", "force_why", conf(force["n"]),
+            won=force["won"], n=force["n"], rate=pct(force["rate"]))
     # gun rounds attack
     if mu["attack_plan"]:
         best = mu["attack_plan"][0]
-        call = f"Default to {best['site']} (expected round win ≈ {best['expected']:.0%})."
+        args = dict(site=best["site"], expected=pct(best["expected"]), post=pct(best["our_postplant"]), retake=pct(best["their_retake"]))
         if D["first_death_zones"]:
-            call += f" Start rounds by contesting {D['first_death_zones'][0]['zone']}, where their defenders lose the first duel most."
-        why = f"You convert {best['our_postplant']:.0%} of {best['site']} plants; they retake {best['site']} {best['their_retake']:.0%}."
-        add("Gun rounds", "attack", call, why, conf(min(best["our_n"], best["their_n"])))
+            args["zone"] = D["first_death_zones"][0]["zone"]
+        add("Gun rounds", "attack", "default_site_contest" if "zone" in args else "default_site", "default_site_why",
+            conf(min(best["our_n"], best["their_n"])), **args)
     if D["first_kill_zones"]:
         z = D["first_kill_zones"][0]
-        add("Gun rounds", "attack", f"Clear {z['zone']} with utility before anyone peeks it.",
-            f"{z['count']} of their opening picks on defense come from there.", conf(z["count"]))
+        add("Gun rounds", "attack", "clear_zone", "clear_zone_why", conf(z["count"]), zone=z["zone"], n=z["count"])
     # gun rounds defense
     if mu["defense_plan"]:
         top = mu["defense_plan"][0]
         retake = top["our_retake"]
-        call = f"They go {top['site']} in {top['their_share']:.0%} of their plants: "
-        call += "stack it and hold." if (retake is None or retake < 0.35) else "play it a bit lighter and retake with utility."
-        why = f"Their post-plant on {top['site']} wins {top['their_postplant']:.0%}" + (f"; your retake there wins {retake:.0%}." if retake is not None else ".")
-        add("Gun rounds", "defense", call, why, conf(top["their_n"]))
+        args = dict(site=top["site"], share=pct(top["their_share"]), post=pct(top["their_postplant"]))
+        if retake is not None:
+            args["retake"] = pct(retake)
+        add("Gun rounds", "defense", "stack_site" if (retake is None or retake < 0.35) else "light_site",
+            "post_plant_why" if retake is None else "post_plant_retake_why", conf(top["their_n"]), **args)
     if A["first_kill_zones"]:
         z = A["first_kill_zones"][0]
-        add("Gun rounds", "defense", f"Don't take dry duels in {z['zone']}: hold it with a crossfire or utility.",
-            f"They win most opening fights there ({z['count']}).", conf(z["count"]))
+        add("Gun rounds", "defense", "no_dry_duels", "no_dry_duels_why", conf(z["count"]), zone=z["zone"], n=z["count"])
     if A.get("avg_plant_time"):
         t = A["avg_plant_time"]
-        add("Gun rounds", "defense",
-            "They hit late: don't rotate on the first sound, wait for real info." if t > 55 else "They hit fast: keep rotations short and utility ready early.",
-            f"Their average plant comes at {t:.0f}s.", "medium")
+        add("Gun rounds", "defense", "late_hit" if t > 55 else "fast_hit", "plant_time_why", "medium", t=f"{t:.0f}")
     # key players
     pl = th["players"]
     if pl:
         star = max(pl, key=lambda p: p["impact"])
-        add("Key players", "both", f"{star['name']} ({', '.join(star['agents'])}) is their difference maker. Avoid their usual spots ({', '.join(star['fav_zones']) or '—'}) and always fight them with a trade partner.",
-            f"Impact {star['impact']:+.1f} per round over {star['rounds']} rounds.", conf(star["rounds"] // 10))
+        add("Key players", "both", "star", "star_why", conf(star["rounds"] // 10), name=star["name"], agents=", ".join(star["agents"]),
+            zones=", ".join(star["fav_zones"]) or "—", impact=f"{star['impact']:+.1f}", rounds=star["rounds"])
         op = max(pl, key=lambda p: p["op_kills"])
         if op["op_kills"] >= 6:
-            add("Key players", "both", f"{op['name']} is their Operator: smoke or flash their angles ({', '.join(op['fav_zones']) or 'long sightlines'}) before crossing.",
-                f"{op['op_kills']} Operator kills.", conf(op["op_kills"]))
+            add("Key players", "both", "operator" if op["fav_zones"] else "operator_no_zones", "operator_why", conf(op["op_kills"]),
+                name=op["name"], zones=", ".join(op["fav_zones"]), kills=op["op_kills"])
     if us_sc.get("players"):
         mine = max(us_sc["players"], key=lambda p: p["impact"])
-        add("Your team", "both", f"Build rounds around {mine['name']}: give them the first duel with support.",
-            f"Your highest impact on {map_name.title()} ({mine['impact']:+.1f} per round).", "medium")
+        add("Your team", "both", "our_star", "our_star_why", "medium", name=mine["name"], map=map_name.title(), impact=f"{mine['impact']:+.1f}")
     return {"us": {"id": us, "name": ours["name"], "games": ours["games"]}, "them": {"id": them, "name": th["name"], "games": th["games"], "record": th["record"]},
             "map": map_name, "phases": phases, "attack_plan": mu["attack_plan"], "defense_plan": mu["defense_plan"],
             "works": ours["works"], "fails": ours["fails"], "their_players": th["players"][:6],
