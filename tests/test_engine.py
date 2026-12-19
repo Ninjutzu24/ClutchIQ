@@ -451,6 +451,40 @@ def test_tool_game_plan_reports_its_sample(monkeypatch):
     assert out["phases"][0]["why"] == "w" and out["phases"][0]["confidence"] == "low"
 
 
+def test_number_guard_rejects_numbers_not_in_the_data():
+    from clutchiq.v2 import guard
+    facts = '{"won": 5, "played": 12, "win_rate": 0.41666}'
+    assert guard.unverified("They won 5 of 12 maps (42%).", facts) == []
+    assert guard.unverified("They won 5 of 12 maps (58%) and 9 pistols.", facts) == ["58%", "9"]
+
+
+def test_plan_and_scouting_sentences_have_romanian_templates_with_the_same_numbers():
+    import string
+    from clutchiq import scouting, strategy
+    from clutchiq.v2 import guard, texts
+    fields = lambda s: sorted({f for _, f, _, _ in string.Formatter().parse(s) if f})
+    for en_all, ro_all in ((strategy.PHASE_TEXT, texts.T["ro"]["phase_text"]), (scouting.NOTES, texts.T["ro"]["note_text"])):
+        assert set(en_all) == set(ro_all)
+        for key, en in en_all.items():
+            ro = ro_all[key]
+            assert fields(en) == fields(ro), key
+            args = {f: f"{i + 11}%" for i, f in enumerate(fields(en))}
+            assert sorted(guard.numbers(en.format(**args))) == sorted(guard.numbers(ro.format(**args))), key
+
+
+def test_game_plan_phases_keep_their_template_keys():
+    games = _real_games(1)
+    from clutchiq import strategy
+    plan = strategy.game_plan("79", "97", "lotus")
+    if plan.get("error"):
+        pytest.skip("no Cloud9 / NRG data on Lotus")
+    for p in plan["phases"]:
+        call, why = p["keys"]
+        assert strategy.PHASE_TEXT[call].format(**p["args"]) == p["call"]
+        assert strategy.PHASE_TEXT[why].format(**p["args"]) == p["why"]
+    assert games
+
+
 def test_comps_on_real_data():
     games = _real_games(1)
     s, g = games[0]

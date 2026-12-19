@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .. import comps, scouting, strategy
-from . import playerreview, tools
+from . import glossary, playerreview, roles, tools
 from .nlu import Query, display_name
 from .texts import L
 
@@ -174,10 +174,22 @@ def _side(p: dict, t: dict) -> str:
     return t["side_both"] if p["side"] == "both" else t[f"side_{p['side']}"]
 
 
+def _say(p: dict, field: str, lang: str) -> str:
+    """A plan phase's call or why in `lang`: the engine writes English and keeps the template keys and numbers."""
+    tpl = L(lang).get("phase_text", {}).get((p.get("keys") or [None, None])[field == "why"])
+    return tpl.format(**p["args"]) if tpl else p[field]
+
+
+def _note(p: dict, lang: str) -> str:
+    """A scouting note (scouting.game_plan) in `lang`."""
+    tpl = L(lang).get("note_text", {}).get(p.get("key"))
+    return tpl.format(**p["args"]) if tpl else p["text"]
+
+
 def _phases(phases: list, lang: str) -> str:
     t = L(lang)
-    return "\n".join(t["phase"].format(name=t["phases"].get(p["phase"], p["phase"]), side=_side(p, t), call=p["call"], why=p["why"])
-                     for p in phases)
+    return "\n".join(t["phase"].format(name=t["phases"].get(p["phase"], p["phase"]), side=_side(p, t), call=_say(p, "call", lang),
+                                       why=_say(p, "why", lang)) for p in phases)
 
 
 def _plan_for(q: Query):
@@ -252,6 +264,12 @@ def capabilities(q: Query):
     return L(q.lang)["help"] + L(q.lang)["llm_hint"]
 
 
+@intent("glossary", lambda q: glossary.lookup(q) is not None)
+def glossary_(q: Query):
+    """General VALORANT knowledge (trades, economy, roles...), labelled as such (glossary.py)."""
+    return glossary.answer(glossary.lookup(q), q.lang)
+
+
 # ------------------------------------------------------------------ the match on screen
 
 @intent("explain_round", lambda q: (q.round_n is not None or q.has(IMPORTANT_ROUND)) and not (q.has(PLAN) and q.teams))
@@ -311,6 +329,62 @@ def my_mistakes_evidence(q: Query):
 
 
 # ------------------------------------------------------------------ players and teams
+
+def role_team(q: Query):
+    """The team a role question is about: ours for 'our duelist', else the opponent (named or on screen)."""
+    if q.us and q.has(OURS):
+        return q.us
+    if q.teams:
+        return q.them if q.them in q.teams else q.teams[0]
+    return q.them
+
+
+def _role_players(q: Query):
+    """(role, team, comps report, [(player, agents of that role, maps on it)]) for the current lineup (5 most recent)."""
+    role, team = roles.role_in(q), role_team(q)
+    rep = comps.team_comps(team, q.map)
+    rows = []
+    for p in rep["players"][:5]:
+        picks = [a for a in p["agents"] if roles.ROLE.get(a["agent"]) == role]
+        if picks:
+            rows.append((p, picks, sum(a["maps"] for a in picks)))
+    rows.sort(key=lambda r: -r[2])
+    return role, team, rep, rows[:3]
+
+
+def _role_args(q: Query, t: dict, row) -> dict:
+    p, picks, k = row
+    return {"n": p["name"], "x": ", ".join(f"{roles.agent_name(a['agent'])} {a['maps']} ({_pct(a['win_rate'])})" for a in picks),
+            "k": k, "p": p["games"]}
+
+
+@intent("role", lambda q: roles.role_in(q) is not None and bool(role_team(q)))
+def role(q: Query):
+    """'Who is their duelist?': who in the current lineup played that role's agents, from the comps data."""
+    t = L(q.lang)
+    role_, team, rep, rows = _role_players(q)
+    if not rep["games"]:
+        return _no_games(q, team, q.map)
+    m = t["on_map"].format(m=q.map.title()) if q.map else ""
+    name = t["role_names"][role_]
+    lines = [t["role_head"].format(t=_name(team), role=name, m=m, g=rep["games"])]
+    lines += [t["role_line"].format(**_role_args(q, t, r)) + (t["small"] if r[2] < comps.SMALL_SAMPLE else "") for r in rows]
+    if not rows:
+        lines.append(t["role_none"].format(t=_name(team), role=name, m=m, g=rep["games"]))
+    lines.append(t["role_note"].format(roles=t["role_plural"][role_], agents=", ".join(map(roles.agent_name, roles.agents_of(role_)))))
+    return "\n".join(lines)
+
+
+@evidence("role")
+def role_evidence(q: Query):
+    t = L(q.lang)
+    role_, team, rep, rows = _role_players(q)
+    if not rep["games"]:
+        return None
+    m = t["on_map"].format(m=q.map.title()) if q.map else ""
+    why = [t["role_why"].format(**_role_args(q, t, r)) for r in rows]
+    return Evidence(why, t["ev_role"].format(g=rep["games"], t=_name(team), m=m, role=t["role_names"][role_]), rep["games"])
+
 
 @intent("comps", lambda q: q.has(COMPS) and bool(_comp_team(q)))
 def team_comps(q: Query):
@@ -451,7 +525,7 @@ def game_plan_evidence(q: Query):
     if plan is None or plan.get("error"):
         return None
     phases = _plan_phases(q, plan)
-    why = [f"**{t['phases'].get(p['phase'], p['phase'])}** ({_side(p, t)}): {p['why']}" for p in phases]
+    why = [f"**{t['phases'].get(p['phase'], p['phase'])}** ({_side(p, t)}): {_say(p, 'why', q.lang)}" for p in phases]
     a, b = plan["us"]["games"], plan["them"]["games"]
     sample = t["ev_plan"].format(a=a, us=display_name(plan["us"]["name"]), b=b, them=display_name(plan["them"]["name"]), m=mp.title())
     return Evidence(why, sample, min(a, b), dict(Counter(p.get("confidence", "low") for p in phases)))
@@ -465,7 +539,7 @@ def scout(q: Query):
         return _no_games(q, q.them, q.map)
     lines = [t["beat_head"].format(t=_name(q.them), m=_on_map(q, q.map)),
              t["record"].format(g=rep["games"], w=rep["record"]["won"], l=rep["record"]["lost"])]
-    lines += ["• " + p["text"] for p in rep["game_plan"][:6]]
+    lines += ["• " + _note(p, q.lang) for p in rep["game_plan"][:6]]
     if not q.map:
         played = [m for m in (tools.tool_map_pool(q.them).get("maps") or []) if m["played"] >= 2]
         if played:
@@ -530,7 +604,7 @@ def team_overview(q: Query):
     rep = _scout(q.teams[0], q.map)
     if rep is None:
         return _no_games(q, q.teams[0], q.map)
-    return t["beat_head"].format(t=_name(q.teams[0]), m=_on_map(q, q.map)) + "\n" + "\n".join("• " + p["text"] for p in rep["game_plan"][:5])
+    return t["beat_head"].format(t=_name(q.teams[0]), m=_on_map(q, q.map)) + "\n" + "\n".join("• " + _note(p, q.lang) for p in rep["game_plan"][:5])
 
 
 @evidence("team_overview")

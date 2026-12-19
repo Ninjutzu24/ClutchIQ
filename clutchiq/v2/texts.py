@@ -1,7 +1,9 @@
 """Answer templates of the offline assistant, in English and Romanian.
 
-Every sentence the offline engine writes lives here, so a language is one dict. The analysis content
-quoted inside answers (round facts, scouting notes) comes from the engine and is in English.
+Every sentence the offline engine writes lives here, so a language is one dict. Game plans and scouting
+notes are written by the engine in English (strategy.PHASE_TEXT, scouting.NOTES) and keep their template key
+and formatted numbers, so `phase_text` and `note_text` below say the same thing with the same numbers in
+another language. Other analysis content quoted inside answers (round facts, match insights) is in English.
 """
 from __future__ import annotations
 
@@ -58,6 +60,7 @@ T = {
         "sides": {},
         # follow-ups ("why?", "are you sure?") and questions the offline engine cannot answer
         "unknown": "I can't answer that without an AI model; I can answer questions like these:",
+        "general_prefix": "General VALORANT knowledge, not from the match data:",
         "no_previous": "There is no data behind my last answer to explain. Try one of these:",
         "why_head": "**Why** — the data behind my last answer:",
         "sure_head": "**How sure am I?**",
@@ -86,6 +89,15 @@ T = {
         "ev_pool": "{g} maps of {t} in the data; the advice rests on {b} ({bn} maps) and {p} ({pn} maps).",
         "ev_comps": "Based on the last {g} maps of {t}{m}. Comps seen fewer than 3 times are marked as small samples.",
         "ev_works": "Based on the last {g} maps of {t} on {m}.",
+        "ev_role": "Based on the last {g} maps of {t}{m}; which agent is a {role} comes from ClutchIQ's agent table.",
+        # "who is their duelist?" (roles.py + the comps data)
+        "role_names": {"duelist": "duelist", "initiator": "initiator", "controller": "controller", "sentinel": "sentinel"},
+        "role_plural": {"duelist": "Duelists", "initiator": "Initiators", "controller": "Controllers", "sentinel": "Sentinels"},
+        "role_head": "**{t} — {role}**{m}: who played it in their last {g} maps",
+        "role_line": "• **{n}**: {x} — {k} of {p} maps",
+        "role_why": "{n}: {x} — {k} of {p} maps",
+        "role_note": "\n_({roles}: {agents}. Maps played and win rate per agent, from the match data.)_",
+        "role_none": "Nobody in {t}'s current lineup played a {role}{m} in their last {g} maps.",
         # suggestions for the page the user is on (each one is a question the offline engine understands)
         "s_player": "Where did {p} make mistakes?", "s_lost": "Why did we lose this map?",
         "s_round": "Explain the most important round", "s_beat_map": "How do we beat {o} on {m}?",
@@ -145,6 +157,7 @@ T = {
                    "Key players": "Jucători-cheie", "Your team": "Echipa voastră"},
         "sides": {"attacker": "atac", "defender": "apărare"},
         "unknown": "Nu pot răspunde la asta fără un model AI; pot răspunde la întrebări ca acestea:",
+        "general_prefix": "Cunoștințe generale despre VALORANT, nu din datele meciurilor:",
         "no_previous": "Nu am date în spatele ultimului meu răspuns pe care să le explic. Încearcă una dintre acestea:",
         "why_head": "**De ce** — datele din spatele ultimului meu răspuns:",
         "sure_head": "**Cât de sigur sunt?**",
@@ -173,6 +186,75 @@ T = {
         "ev_pool": "{g} hărți ale lui {t} în date; sfatul se bazează pe {b} ({bn} hărți) și {p} ({pn} hărți).",
         "ev_comps": "Pe baza ultimelor {g} hărți ale lui {t}{m}. Compozițiile văzute de mai puțin de 3 ori sunt marcate ca eșantion mic.",
         "ev_works": "Pe baza ultimelor {g} hărți ale lui {t} pe {m}.",
+        "ev_role": "Pe baza ultimelor {g} hărți ale lui {t}{m}; ce agent e {role} vine din tabelul de agenți ClutchIQ.",
+        "role_names": {"duelist": "duelist", "initiator": "inițiator", "controller": "controller", "sentinel": "santinelă"},
+        "role_plural": {"duelist": "Dueliști", "initiator": "Inițiatori", "controller": "Controlleri", "sentinel": "Santinele"},
+        "role_head": "**{t} — {role}**{m}: cine l-a jucat în ultimele {g} hărți",
+        "role_line": "• **{n}**: {x} — {k} din {p} hărți",
+        "role_why": "{n}: {x} — {k} din {p} hărți",
+        "role_note": "\n_({roles}: {agents}. Hărți jucate și rata de victorii pe agent, din datele meciurilor.)_",
+        "role_none": "Nimeni din lotul actual al lui {t} nu a jucat {role}{m} în ultimele {g} hărți.",
+        # the game plan (strategy.PHASE_TEXT) and the scouting notes (scouting.NOTES), same keys and numbers
+        "phase_text": {
+            "pistol_defense": "Așteptați-vă ca {them} să atace {site}. Puneți 3 pe {site} și păstrați 2 pentru informații în rest.",
+            "pistol_defense_why": "{site} în {n} din cele {total} atacuri de pistol în care au plantat.",
+            "pistol_attack": "Atacați {site} împreună și plantați repede.",
+            "pistol_attack_why": "Retake-ul lor pe {site} câștigă doar {retake} ({n} runde).",
+            "anti_force": "Anti-force: cumpărați armură, jucați unghiuri apropiate și rămâneți împreună. "
+                          "Nu acceptați gratuit dueluri de la distanță.",
+            "anti_force_why": "Fac force-buy în {force} din cazuri după un pistol pierdut.",
+            "they_save": "De obicei fac save: luați controlul hărții și adunați informații, dar nu consumați prea multă utilitate.",
+            "they_save_why": "Fac force-buy doar în {force} din cazuri după un pistol pierdut.",
+            "force_buy": "Force-buy: vă iese.",
+            "full_save": "Faceți save complet și reveniți cu full buy în runda 3.",
+            "force_why": "Force-buy-urile voastre câștigă {won}/{n} ({rate}).",
+            "default_site": "Jucați implicit pe {site} (șansă estimată de câștig a rundei ≈ {expected}).",
+            "default_site_contest": "Jucați implicit pe {site} (șansă estimată de câștig a rundei ≈ {expected}). "
+                                    "Începeți rundele contestând {zone}, unde apărătorii lor pierd cel mai des primul duel.",
+            "default_site_why": "Câștigați {post} din rundele în care plantați pe {site}; ei câștigă {retake} din retake-urile pe {site}.",
+            "clear_zone": "Curățați {zone} cu utilitate înainte să dea cineva peek.",
+            "clear_zone_why": "{n} dintre primele lor kill-uri în apărare vin de acolo.",
+            "stack_site": "Merg pe {site} în {share} din plantări: puneți mai mulți oameni acolo și țineți site-ul.",
+            "light_site": "Merg pe {site} în {share} din plantări: jucați-l cu mai puțini oameni și faceți retake cu utilitate.",
+            "post_plant_why": "Post-plant-ul lor pe {site} câștigă {post}.",
+            "post_plant_retake_why": "Post-plant-ul lor pe {site} câștigă {post}; retake-ul vostru acolo câștigă {retake}.",
+            "no_dry_duels": "Nu luați dueluri fără utilitate în {zone}: țineți zona cu un crossfire sau cu utilitate.",
+            "no_dry_duels_why": "Acolo câștigă cele mai multe dueluri de deschidere ({n}).",
+            "late_hit": "Atacă târziu: nu rotiți la primul sunet, așteptați informații sigure.",
+            "fast_hit": "Atacă repede: rotații scurte și utilitate pregătită devreme.",
+            "plant_time_why": "Plantează în medie la {t}s.",
+            "star": "{name} ({agents}) este jucătorul care face diferența. Evitați pozițiile lui obișnuite ({zones}) "
+                    "și luptați mereu cu un coechipier gata de trade.",
+            "star_why": "Impact {impact} pe rundă în {rounds} runde.",
+            "operator": "{name} este Operatorul lor: dați smoke sau flash pe unghiurile lui ({zones}) înainte să traversați.",
+            "operator_no_zones": "{name} este Operatorul lor: dați smoke sau flash pe unghiurile lui (liniile lungi de vedere) "
+                                 "înainte să traversați.",
+            "operator_why": "{kills} kill-uri cu Operator.",
+            "our_star": "Construiți rundele în jurul lui {name}: dați-i primul duel, cu sprijin.",
+            "our_star_why": "Cel mai mare impact al vostru pe {map} ({impact} pe rundă).",
+        },
+        "note_text": {
+            "lean_site": "{team} plantează pe {site} în {share} din rundele în care plantează. "
+                         "Puneți un apărător în plus spre {site} și rotiți devreme când aveți informații de pe {site}.",
+            "weak_post_plant": "Post-plant-ul lor pe {site} câștigă doar {post}. Un retake pe {site} cu toată utilitatea e un pariu bun.",
+            "attack_openings": "În atac câștigă cele mai multe dueluri de deschidere în {zone}. Nu luați dueluri fără utilitate acolo; "
+                               "țineți zona cu utilitate sau cu un crossfire.",
+            "weak_retake": "Retake-ul lor pe {site} câștigă doar {retake}. Atacați {site}: plantați, apoi jucați post-plant-ul.",
+            "defense_first_deaths": "Apărătorii lor pierd cel mai des primul duel în {zone}. Atacați zona aceea devreme, "
+                                    "ca să începeți rundele 5v4.",
+            "defense_first_kills": "Apărătorii lor iau primele kill-uri în {zone}. Curățați zona cu utilitate înainte să dați peek.",
+            "force_after_pistol": "După un pistol pierdut fac force-buy în {force} din cazuri. Așteptați-vă la presiune în runda 2: "
+                                  "jucați unghiuri apropiate și cumpărați armură.",
+            "save_after_pistol": "După un pistol pierdut de obicei fac save. Runda 2 e sigură pentru informații și pentru stack.",
+            "operator": "{name} este amenințarea lor cu Operatorul ({kills} kill-uri cu Operator, des în {zones}). "
+                        "Dați smoke sau flash pe liniile lungi de vedere înainte să traversați.",
+            "operator_no_zones": "{name} este amenințarea lor cu Operatorul ({kills} kill-uri cu Operator, des pe unghiuri lungi). "
+                                 "Dați smoke sau flash pe liniile lungi de vedere înainte să traversați.",
+            "entry_wins": "{name} ia primul duel în {share} din runde și câștigă {rate} dintre ele. "
+                          "Blocați-i primul contact cu utilitate și poziții gata de trade.",
+            "entry_loses": "{name} ia primul duel în {share} din runde și câștigă {rate} dintre ele. "
+                           "Pierde cele mai multe dintre aceste dueluri: pregătiți-vă să pedepsiți peek-ul agresiv.",
+        },
         "s_player": "Unde a greșit {p}?", "s_lost": "De ce am pierdut harta asta?",
         "s_round": "Explică runda cea mai importantă", "s_beat_map": "Cum îi batem pe {o} pe {m}?",
         "s_works": "Ce ne merge pe {m}?", "s_pick": "Ce hartă alegem contra {o}?", "s_beat": "Cum îi batem pe {o}?",

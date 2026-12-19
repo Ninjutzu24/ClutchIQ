@@ -5,7 +5,9 @@
 
 Each question is sent with the last 10 messages (like web/app.js), so follow-ups such as "why?",
 "are you sure?" or "and on Haven?" are tested. Answers are written to .cache/conversations/
-(git-ignored: they contain data derived from GRID); the console shows the engine and the first lines.
+(git-ignored: they contain data derived from GRID); the console shows, per answer, the engine and route,
+why a model reply was discarded (number guard, timeout), whether the answer is in the language of the
+question, the time, and the first lines.
 """
 from __future__ import annotations
 
@@ -50,7 +52,7 @@ def main(force_offline: bool):
     if force_offline:
         os.environ.pop("ANTHROPIC_API_KEY", None)
         os.environ.pop("CLUTCHIQ_LLM_URL", None)
-    from clutchiq.v2 import chat
+    from clutchiq.v2 import chat, nlu
     if force_offline:
         chat._local_available = lambda: False
     ctxs = contexts()
@@ -62,10 +64,15 @@ def main(force_offline: bool):
             t0 = time.perf_counter()
             res = chat.answer(text, dict(ctxs[cname]), list(hist))
             ms = round((time.perf_counter() - t0) * 1000)
-            turns.append({"question": text, "engine": res.get("engine"), "model": res.get("model"), "ms": ms, "answer": res["answer"]})
+            same_lang = nlu.detect_lang(res["answer"]) == nlu.detect_lang(text)
+            turns.append({"question": text, "engine": res.get("engine"), "model": res.get("model"), "mode": res.get("mode"),
+                          "fallback": res.get("fallback"), "unverified": res.get("unverified"), "same_language": same_lang,
+                          "ms": ms, "answer": res["answer"]})
             hist = (hist + [{"role": "user", "content": text}, {"role": "assistant", "content": res["answer"]}])[-HIST_MAX:]
             first = " / ".join(line for line in res["answer"].splitlines()[:3] if line.strip())
-            print(f"> {text}\n  [{res.get('engine')}{' · ' + res['model'] if res.get('model') else ''}, {ms} ms] {first[:220]}")
+            why = f" (discarded {res.get('rejected_engine')}: {res['fallback']} {', '.join(res.get('unverified') or [])})" if res.get("fallback") else ""
+            print(f"> {text}\n  [{res.get('engine')} · {res.get('mode')}{why}, language {'ok' if same_lang else 'DIFFERENT'}, "
+                  f"{ms / 1000:.1f} s] {first[:220]}")
         results.append({"title": title, "context": cname, "turns": turns})
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "conversations.json").write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
