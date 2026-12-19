@@ -15,7 +15,18 @@ ClutchIQ helps pro VALORANT players and coaches turn match data into clear next 
 - **Scouting.** An opponent's site preferences, post-plant and retake conversion, first-duel zones, eco habits, Operator threat and entry player, turned into counter-strategy.
 - **Ask ClutchIQ (chat).** "Where did I make mistakes?", "Explain round 16", "How do we beat NRG on Lotus?". With an `ANTHROPIC_API_KEY` set, an LLM answers through ClutchIQ's own analysis functions (tool use), so every number comes from the engine. Without a key, an offline intent engine answers the same core questions, in English or Romanian.
 
-![review](docs/screenshot-review.png)
+![Round replay: all ten players on the map, every kill graded by its win-chance swing](docs/screenshots/round-replay.jpg)
+
+### Screenshots
+
+| | |
+|---|---|
+| ![Match review](docs/screenshots/match-review.jpg) **Match review:** score, win-chance curve and the story of the map | ![Moment loop](docs/screenshots/moment-loop.jpg) **Moment loop:** replay just those seconds, with an explanation and a coaching note |
+| ![Player review](docs/screenshots/player-review.jpg) **Player review:** what to work on and the costliest moments, drawn on the map | ![Strategy Lab](docs/screenshots/strategy-lab.jpg) **Strategy Lab:** a phase-by-phase game plan with reasons and confidence |
+| ![Strategy Lab map](docs/screenshots/strategy-lab-map.jpg) **On the map:** expected round win by site, and where the opponent plants | ![Compositions](docs/screenshots/compositions.jpg) **Scouting:** the opponent's comps and each player's agent pool |
+| ![Assistant](docs/screenshots/assistant.jpg) **Clutch, the assistant:** follow-ups like "are you sure?" and "what about their duelist?" | |
+
+All screenshots show real pro matches from the GRID data (here Cloud9 vs NRG, VCT Americas Stage 2 2025).
 
 ## Quick start for judges
 
