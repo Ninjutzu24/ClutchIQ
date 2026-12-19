@@ -725,6 +725,7 @@ async function viewScout(q) {
   const zl = (zs) => zs.map(z => `<div class="kv"><span>${esc(z.zone)}</span><b>${z.count} (${pct(z.share)})</b></div>`).join("") || "<span class='sub'>–</span>";
   q1("#sres").innerHTML = `
   <div class="row" style="gap:14px;margin:6px 0 16px">${teamBadge(rep.name, 56)}<div><h1 style="margin:0">${esc(rep.name)}</h1><div class="sub">${rep.games} recent maps${map ? " on " + cap(map) : ""} · record ${rep.record.won}-${rep.record.lost}</div></div></div>
+  ${rep.small_sample ? `<div class="insight high" style="margin-bottom:16px">Small sample: only ${rep.games} map${rep.games === 1 ? "" : "s"}${map ? " on " + cap(map) : ""}. Treat these numbers as hints, not habits.</div>` : ""}
   <div class="card"><h2>How to beat them</h2>${rep.game_plan.map(p => `<div class="phase" style="grid-template-columns:110px 1fr"><span class="sidetag ${p.side}" style="height:fit-content">${p.side === "both" ? "general" : p.side === "attack" ? "you attack" : "you defend"}</span><div class="call" style="font-weight:500">${esc(p.text)}</div></div>`).join("")}</div>
   <div class="grid g3" style="margin-top:16px">
     <div class="card"><h2>Overview</h2><div class="kv"><span>Attack rounds won</span><b>${pct(A.round_win)}</b><span>Defense rounds won</span><b>${pct(D.round_win)}</b><span>Force after losing pistol</span><b>${pct(E.force_after_pistol_loss)}</b></div></div>

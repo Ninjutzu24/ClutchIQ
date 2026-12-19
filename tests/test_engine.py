@@ -494,3 +494,14 @@ def test_comps_on_real_data():
     assert all(len(c["agents"]) == 5 and c["agents"] == sorted(c["agents"]) for c in rep["comps"])
     assert sum(c["games"] for c in rep["comps"]) <= rep["games"]
     assert comps.team_comps(team, None)["by_map"]
+
+
+def test_scouting_player_threshold_scales_with_small_samples():
+    from clutchiq.scouting import min_player_rounds
+    # one short map (about 18 rounds): players who played it are listed, a 3-round sub is not
+    one_map = {"a": {"rounds": 18}, "b": {"rounds": 17}, "sub": {"rounds": 3}}
+    assert min_player_rounds(one_map) == 9
+    assert [p for p, st in one_map.items() if st["rounds"] >= min_player_rounds(one_map)] == ["a", "b"]
+    # many maps: the threshold stays capped at 20 rounds
+    assert min_player_rounds({"a": {"rounds": 240}, "b": {"rounds": 25}, "c": {"rounds": 12}}) == 20
+    assert min_player_rounds({}) == 1

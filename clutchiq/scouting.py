@@ -13,6 +13,20 @@ def _pct(a, b):
     return round(a / b, 3) if b else None
 
 
+SMALL_SAMPLE_GAMES = 3  # fewer maps than this: the report is a hint, not a habit
+MAX_PLAYER_ROUNDS = 20  # a player needs this many rounds to be listed (or half of the rounds analysed, if fewer)
+
+
+def min_player_rounds(players: dict) -> int:
+    """Rounds a player needs to appear in the Players table.
+
+    A fixed 20 hid everyone for a team with one short map (1UP Esports on Bind showed an empty table),
+    so the threshold is half of the rounds analysed for the team, capped at 20 and at least 1.
+    """
+    most = max((st["rounds"] for st in players.values()), default=0)
+    return max(1, min(MAX_PLAYER_ROUNDS, (most + 1) // 2))
+
+
 @lru_cache(maxsize=128)
 def scout(team_id: str, map_name: str | None = None, limit: int = 30, exclude_series: str | None = None):
     winprob.load()
@@ -145,8 +159,9 @@ def scout(team_id: str, map_name: str | None = None, limit: int = 30, exclude_se
              "op_kills": st["op_kills"], "clutches": st["clutches"],
              "impact": round(st["wpa"] / max(st["rounds"], 1) * 100, 1),
              "fav_zones": [z for z, _ in st["zones"].most_common(2)]}
-            for pid, st in players.items() if st["rounds"] >= 20
+            for pid, st in players.items() if st["rounds"] >= min_player_rounds(players)
         ], key=lambda p: -p["impact"]),
+        "small_sample": len(games) < SMALL_SAMPLE_GAMES,
     }
     report["game_plan"] = game_plan(report)
     return report
