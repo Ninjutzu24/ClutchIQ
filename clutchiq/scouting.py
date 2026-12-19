@@ -152,61 +152,69 @@ def scout(team_id: str, map_name: str | None = None, limit: int = 30, exclude_se
     return report
 
 
+# The sentences of the counter-strategy notes. Each note keeps its template `key` and the already formatted
+# `args`, so the assistant can write the same note in another language with the same numbers (v2/texts.py).
+NOTES = {
+    "lean_site": "{team} plants {site} in {share} of their planted rounds. "
+                 "Lean an extra defender toward {site} and rotate early on {site} info.",
+    "weak_post_plant": "Their post-plant on {site} converts only {post}. Retaking {site} with full utility is a good bet.",
+    "attack_openings": "On attack they win most opening fights in {zone}. Don't take dry duels there; hold it with utility or a crossfire.",
+    "weak_retake": "Their retake on {site} wins only {retake}. Target {site}: get the plant, then play the post-plant.",
+    "defense_first_deaths": "Their defenders lose the first duel most often in {zone}. Hit that area early to start rounds 5v4.",
+    "defense_first_kills": "Their defenders get opening picks in {zone}. Clear it with utility before peeking.",
+    "force_after_pistol": "After losing a pistol round they force-buy {force} of the time. "
+                          "Expect pressure in round 2: play close angles and buy armor.",
+    "save_after_pistol": "After losing pistol they usually save. Round 2 is safe to play for info and to stack.",
+    "operator": "{name} is their Operator threat ({kills} op kills, often in {zones}). Smoke or flash long sightlines before crossing.",
+    "operator_no_zones": "{name} is their Operator threat ({kills} op kills, often in long angles). "
+                         "Smoke or flash long sightlines before crossing.",
+    "entry_wins": "{name} takes the first duel in {share} of rounds and wins {rate} of them. "
+                  "Deny their first contact with utility and trade-ready setups.",
+    "entry_loses": "{name} takes the first duel in {share} of rounds and wins {rate} of them. "
+                   "They lose most of those duels: set up to punish the aggressive peek.",
+}
+
+
 def game_plan(r):
     """Turn tendencies into concrete counter-strategy notes (the 'engine line')."""
     plan = []
-    n = r["name"]
     a, d, e = r["attack"], r["defense"], r["economy"]
+
+    def note(side, priority, key, **args):
+        plan.append({"side": side, "priority": priority, "text": NOTES[key].format(**args), "key": key, "args": args})
+
     if a["sites"]:
         top = a["sites"][0]
         if top["share"] and top["share"] >= 0.5 and top["plants"] >= 5:
-            plan.append({"side": "defense", "priority": 1,
-                         "text": f"{n} plants {top['site']} in {top['share']:.0%} of their planted rounds. "
-                                 f"Lean an extra defender toward {top['site']} and rotate early on {top['site']} info."})
+            note("defense", 1, "lean_site", team=r["name"], site=top["site"], share=f"{top['share']:.0%}")
         weakest = min((s for s in a["sites"] if s["plants"] >= 4), key=lambda s: s["post_plant_win"] or 0, default=None)
         if weakest and weakest["post_plant_win"] is not None and weakest["post_plant_win"] < 0.55:
-            plan.append({"side": "defense", "priority": 2,
-                         "text": f"Their post-plant on {weakest['site']} converts only {weakest['post_plant_win']:.0%}. "
-                                 f"Retaking {weakest['site']} with full utility is a good bet."})
+            note("defense", 2, "weak_post_plant", site=weakest["site"], post=f"{weakest['post_plant_win']:.0%}")
     if a["first_kill_zones"]:
-        z = a["first_kill_zones"][0]
-        plan.append({"side": "defense", "priority": 2,
-                     "text": f"On attack they win most opening fights in {z['zone']}. Don't take dry duels there; "
-                             f"hold it with utility or a crossfire."})
+        note("defense", 2, "attack_openings", zone=a["first_kill_zones"][0]["zone"])
     if d["retakes"]:
         weak = min((s for s in d["retakes"] if s["rounds"] >= 4), key=lambda s: s["retake_win"] or 0, default=None)
         if weak and weak["retake_win"] is not None:
-            plan.append({"side": "attack", "priority": 1,
-                         "text": f"Their retake on {weak['site']} wins only {weak['retake_win']:.0%}. "
-                                 f"Target {weak['site']}: get the plant, then play the post-plant."})
+            note("attack", 1, "weak_retake", site=weak["site"], retake=f"{weak['retake_win']:.0%}")
     if d["first_death_zones"]:
-        z = d["first_death_zones"][0]
-        plan.append({"side": "attack", "priority": 2,
-                     "text": f"Their defenders lose the first duel most often in {z['zone']}. Hit that area early to start rounds 5v4."})
+        note("attack", 2, "defense_first_deaths", zone=d["first_death_zones"][0]["zone"])
     if d["first_kill_zones"]:
-        z = d["first_kill_zones"][0]
-        plan.append({"side": "attack", "priority": 3,
-                     "text": f"Their defenders get opening picks in {z['zone']}. Clear it with utility before peeking."})
+        note("attack", 3, "defense_first_kills", zone=d["first_kill_zones"][0]["zone"])
     if e["force_after_pistol_loss"] is not None and e["pistol_lost"] >= 3:
         if e["force_after_pistol_loss"] >= 0.6:
-            plan.append({"side": "both", "priority": 2,
-                         "text": f"After losing a pistol round they force-buy {e['force_after_pistol_loss']:.0%} of the time. "
-                                 "Expect pressure in round 2: play close angles and buy armor."})
+            note("both", 2, "force_after_pistol", force=f"{e['force_after_pistol_loss']:.0%}")
         elif e["force_after_pistol_loss"] <= 0.3:
-            plan.append({"side": "both", "priority": 3,
-                         "text": "After losing pistol they usually save. Round 2 is safe to play for info and to stack."})
+            note("both", 3, "save_after_pistol")
     ops = [p for p in r["players"] if p["op_kills"] >= 8]
     for p in ops[:1]:
-        plan.append({"side": "both", "priority": 2,
-                     "text": f"{p['name']} is their Operator threat ({p['op_kills']} op kills, often in "
-                             f"{', '.join(p['fav_zones']) or 'long angles'}). Smoke or flash long sightlines before crossing."})
+        if p["fav_zones"]:
+            note("both", 2, "operator", name=p["name"], kills=p["op_kills"], zones=", ".join(p["fav_zones"]))
+        else:
+            note("both", 2, "operator_no_zones", name=p["name"], kills=p["op_kills"])
     entries = sorted(r["players"], key=lambda p: -(p["opening_rate"] or 0))
     if entries and entries[0]["opening_rate"] and entries[0]["opening_rate"] >= 0.25:
         p = entries[0]
         rate = p["opening_kills"] / max(p["opening_kills"] + p["opening_deaths"], 1)
-        plan.append({"side": "both", "priority": 2,
-                     "text": f"{p['name']} takes the first duel in {p['opening_rate']:.0%} of rounds and wins {rate:.0%} of them. "
-                             + ("Deny their first contact with utility and trade-ready setups." if rate >= 0.5
-                                else "They lose most of those duels: set up to punish the aggressive peek.")})
+        note("both", 2, "entry_wins" if rate >= 0.5 else "entry_loses", name=p["name"], share=f"{p['opening_rate']:.0%}", rate=f"{rate:.0%}")
     plan.sort(key=lambda x: x["priority"])
     return plan

@@ -1,6 +1,8 @@
 """Tests for the v2 assistant: language detection, entity parsing and intent routing run on a
 synthetic catalog (no GRID data needed); the last tests replay docs/ai/assistant-test-cases.md
 on the real cache and are skipped when it is not built."""
+import re
+
 import pytest
 
 from clutchiq.v2 import chat, intents, nlu, texts, tools
@@ -34,7 +36,8 @@ def q(text, ctx=None):
 
 @pytest.mark.parametrize("text,lang", [
     ("Salut", "ro"), ("mersi!", "ro"), ("Unde am greșit?", "ro"), ("explică runda 17", "ro"),
-    ("spune o gluma", "ro"), ("Ce hartă să alegem contra 100 Thieves?", "ro"),
+    ("spune o gluma", "ro"), ("Ce hartă să alegem contra 100 Thieves?", "ro"), ("ce face un controller?", "ro"),
+    ("Cum functioneaza trade-urile?", "ro"), ("what does a controller do?", "en"), ("cine e duelistul lor?", "ro"),
     ("can you help me beat LOUD?", "en"), ("Tell me a joke", "en"), ("what can you do?", "en"),
     ("Why did we lose this map?", "en"), ("asdf", "en"),
 ])
@@ -351,41 +354,331 @@ def test_clean_history_keeps_the_last_ten_valid_messages():
 
 def test_system_prompt_states_the_rules():
     s = chat.SYSTEM.lower()
-    for needle in ("valorant", "clutchiq", "never invent", "sample", "general knowledge", "decline", "one sentence", "same language"):
+    for needle in ("valorant", "clutchiq", "never invent", "sample", "general knowledge", "decline", "one sentence", "same language",
+                   "checked automatically"):
         assert needle in s, needle
     assert "Cloud9" in chat.system_prompt({"team": "Cloud9"})
+    assert "answer in English." in chat.system_prompt({}, "en") and "answer in Romanian." in chat.system_prompt({}, "ro")
 
 
-def test_local_llm_gets_system_prompt_history_and_tools(monkeypatch):
-    sent = []
+# ------------------------------------------------------------------ number guard
+def test_guard_finds_every_number_but_not_names_or_list_markers():
+    from clutchiq.v2 import guard
+    text = "1. Won 5/12 maps (42%), mitch +1.3 impact at 12s; v1c and t3xture, 5v5, round 15, 41,7 la sută\n2) done"
+    assert guard.numbers(text) == ["5", "12", "42%", "1.3", "12s", "15", "41,7 la sută"]
+
+
+def test_guard_rejects_a_reply_with_an_invented_number():
+    from clutchiq.v2 import guard
+    facts = "Pistol: B in 5 of their 7 planted pistol attacks. They force-buy 70% of the time."
+    assert guard.unverified("They went B in 5 of 7 pistols and force 70% of the time.", facts) == []
+    assert guard.unverified("They went B in 5 of 7 pistols and win 87% of them.", facts) == ["87%"]
+    assert guard.unverified("Based on 9 maps.", facts) == ["9"]
+
+
+def test_guard_allows_rounding_percentages_and_tool_json():
+    from clutchiq.v2 import guard
+    tool = '{"win_rate": 0.41666, "played": 12, "impact": -3.46, "plant_rate": 0.6}'
+    for reply in ("42% over 12 maps", "41.7% win rate", "a 0.42 win rate", "impact -3.5", "impact 3.46", "60 percent of rounds",
+                  "41,67 la sută", "Round 15 again"):
+        assert guard.unverified(reply, tool, "Explain round 15") == [], reply
+    assert guard.unverified("43% over 13 maps", tool) == ["43%", "13"]
+    assert guard.unverified("No numbers here.", "") == []
+
+
+# ------------------------------------------------------------------ engine routing: offline answers are shown as they are, the LLM only gets the rest
+def _llm(monkeypatch, *replies, engine="ollama"):
+    """Fake model: returns `replies` in order (a dict = an OpenAI tool call message); records every request."""
+    sent, queue = [], list(replies)
 
     def post(url, body, headers, timeout=90):
-        sent.append(body)
-        return {"choices": [{"message": {"content": "Based on 4 maps only, so not very."}}]}
+        sent.append(dict(body, url=url, timeout=timeout))
+        r = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(r, Exception):
+            raise r
+        if "anthropic" in url:
+            return {"content": [{"type": "text", "text": r}]}
+        return {"choices": [{"message": r if isinstance(r, dict) else {"content": r}}]}
     monkeypatch.setattr(chat, "_post", post)
-    monkeypatch.setattr(chat, "_local_available", lambda: True)
+    monkeypatch.setattr(chat, "_local_available", lambda: engine == "ollama")
     monkeypatch.setattr(chat, "LOCAL_URL", "http://localhost:11434/v1")
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    out = chat.answer("are you sure?", LAB, _long_history())
-    assert out["answer"] == "Based on 4 maps only, so not very." and out["source"] == "local-llm" and out["engine"] == "Ollama"
-    msgs = sent[0]["messages"]
-    assert msgs[0]["role"] == "system" and "never invent" in msgs[0]["content"].lower() and "Cloud9" in msgs[0]["content"]
-    assert msgs[1:-1] == _long_history()[-10:] and msgs[-1] == {"role": "user", "content": "are you sure?"}
-    assert sent[0]["tools"]
+    monkeypatch.delenv("CLUTCHIQ_LLM_URL", raising=False)
+    if engine == "claude":
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    else:
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    return sent
 
 
-def test_claude_gets_system_prompt_and_history(monkeypatch):
-    sent = []
+@pytest.mark.parametrize("text,history", [
+    (PLAN_EN, _long_history()), ("why?", turns(PLAN_EN)), ("are you sure?", turns(PLAN_EN)), ("ești sigur?", turns(PLAN_RO)),
+    ("de ce?", turns(PLAN_RO)), ("și pe Haven?", turns(PLAN_RO, "de ce?")), ("Explain round 4", []), ("what can you do?", []),
+])
+def test_known_questions_and_follow_ups_are_shown_offline_without_the_llm(monkeypatch, fake_plan, text, history):
+    sent = _llm(monkeypatch, "They win 87% of their pistols, so stack 3 on B.")
+    out = chat.answer(text, {}, history)
+    assert sent == []                                                       # the model is not asked at all
+    assert out["answer"] == chat.offline_answer(text, {}, history) and "87%" not in out["answer"]
+    assert out["source"] == "offline" and out["mode"] == "facts" and out["fallback"] is None and out["rejected_engine"] is None
 
-    def post(url, body, headers, timeout=90):
-        sent.append(body)
-        return {"content": [{"type": "text", "text": "Because their retake is weak."}]}
-    monkeypatch.setattr(chat, "_post", post)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
-    out = chat.answer("why?", LAB, _long_history())
-    assert out["engine"] == "Claude" and out["source"] == "claude"
-    assert "never invent" in sent[0]["system"].lower()
-    assert sent[0]["messages"] == [*_long_history()[-10:], {"role": "user", "content": "why?"}]
+
+def test_si_pe_haven_shows_the_haven_plan_not_the_lotus_one(monkeypatch, fake_plan):
+    _llm(monkeypatch, "Pe Lotus: 3 pe B la pistol.")
+    history = [{"role": "user", "content": PLAN_RO}, {"role": "assistant", "content": "Pe Lotus: 3 pe B la pistol."},
+               {"role": "user", "content": "de ce?"}, {"role": "assistant", "content": "Pentru că..."}]
+    out = chat.answer("și pe Haven?", {}, history)
+    assert fake_plan[-1] == ("79", "97", "haven") and out["mode"] == "facts"
+    assert out["answer"].startswith("**Cloud9 vs NRG pe Haven**") and "Lotus" not in out["answer"]
+
+
+@pytest.mark.parametrize("text,general", [
+    ("How do trades work in VALORANT?", True), ("and what does a controller do?", True), ("what is an eco round?", True),
+    ("Cum funcționează trade-urile în VALORANT?", True), ("ce face un initiator?", True),
+    ("what about their duelist?", False), ("how do we trade better on Lotus?", False), ("What's the weather in Paris?", False),
+    ("Write me an aimbot for VALORANT", False), ("how does NRG play their duelist?", False),
+])
+def test_general_knowledge_questions(text, general):
+    assert chat.is_general(q(text)) is general
+
+
+def test_general_questions_outside_the_glossary_go_to_the_llm_with_the_label_and_no_numbers(monkeypatch):
+    monkeypatch.setattr(tools, "catalog", lambda: CAT)
+    sent = _llm(monkeypatch, "Keep your crosshair at head height where enemies will appear.")
+    out = chat.answer("How does crosshair placement work?", {}, [])
+    assert out["mode"] == "general" and out["source"] == "local-llm"
+    assert out["answer"] == ("General VALORANT knowledge, not from the match data: "
+                             "Keep your crosshair at head height where enemies will appear.")
+    assert "tools" not in sent[0] and "General VALORANT knowledge, not from the match data:" in sent[0]["messages"][0]["content"]
+    _llm(monkeypatch, "General VALORANT knowledge, not from the match data: Peek wide, then hold.")
+    assert chat.answer("and how does peeking work?", {}, [])["answer"].count("General VALORANT knowledge") == 1
+    _llm(monkeypatch, "Ține ținta la nivelul capului.")
+    assert chat.answer("ce înseamnă crosshair placement?", {}, [])["answer"].startswith(texts.T["ro"]["general_prefix"])
+    _llm(monkeypatch, "Peek within 3 seconds.")
+    out = chat.answer("How does crosshair placement work?", {}, [])
+    assert out["source"] == "offline" and out["fallback"] == "guard" and out["unverified"] == ["3"]
+
+
+def test_unknown_questions_use_tools_and_the_guard_checks_the_tool_results(monkeypatch, caplog):
+    monkeypatch.setattr(tools, "catalog", lambda: CAT)
+    monkeypatch.setattr(tools, "run_tool", lambda name, args: {"players": [{"name": "star", "hs": 0.26, "rounds": 210}]})
+    call = {"content": "", "tool_calls": [{"id": "c1", "function": {"name": "scout", "arguments": '{"team": "NRG"}'}}]}
+    sent = _llm(monkeypatch, call, "star hits 26% headshots over 210 rounds.")
+    out = chat.answer("what is their headshot rate?", {}, turns("who is the best player of NRG?"))
+    assert out["mode"] == "tools" and out["source"] == "local-llm" and out["answer"].startswith("star hits 26%")
+    assert sent[0]["tools"] and "never invent" in sent[0]["messages"][0]["content"].lower()
+    assert sent[0]["messages"][1] == {"role": "user", "content": "who is the best player of NRG?"}
+    _llm(monkeypatch, call, "star hits 31% headshots.")
+    with caplog.at_level("WARNING", logger="clutchiq.chat"):
+        out = chat.answer("what is their headshot rate?", {}, turns("who is the best player of NRG?"))
+    assert out["source"] == "offline" and out["fallback"] == "guard" and out["unverified"] == ["31%"]
+    assert out["rejected_engine"] == "Ollama" and "31%" not in out["answer"]
+    assert out["answer"] == chat.offline_answer("what is their headshot rate?", {}, turns("who is the best player of NRG?"))
+    assert "31%" in caplog.text and "number guard" in caplog.text
+
+
+def test_ollama_has_a_60_second_budget_then_falls_back_offline(monkeypatch, fake_plan):
+    assert chat.LOCAL_TIMEOUT == 60
+    sent = _llm(monkeypatch, TimeoutError("timed out"))
+    out = chat.answer("what's the weather in Paris?", {}, [])
+    assert sent[0]["timeout"] <= 60
+    assert out["source"] == "offline" and out["fallback"] == "timeout" and out["rejected_engine"] == "Ollama"
+    assert out["answer"] == chat.offline_answer("what's the weather in Paris?", {}, [])
+    assert out["answer"].startswith(texts.T["en"]["unknown"])
+
+
+# ------------------------------------------------------------------ glossary: general VALORANT knowledge, offline
+@pytest.mark.parametrize("text,entry", [
+    ("How do trades work in VALORANT?", "trades"), ("Cum funcționează trade-urile în VALORANT?", "trades"),
+    ("what is an eco round?", "economy"), ("what's a force buy?", "economy"), ("ce înseamnă bonus?", "economy"),
+    ("and what does a controller do?", "roles"), ("ce face un initiator?", "roles"), ("what are the roles in valorant?", "roles"),
+    ("what does a duelist do?", "roles"), ("how do retakes work?", "retakes"), ("what is post-plant?", "post_plant"),
+    ("what does lurking mean?", "lurking"), ("ce înseamnă lurk?", "lurking"), ("what does an entry do?", "entry"),
+    ("what is utility?", "utility"), ("what is the Operator?", "operator"), ("how do pistol rounds work?", "pistol"),
+    ("ce e o rundă de pistol?", "pistol"),
+    ("How does crosshair placement work?", None), ("what about their duelist?", None), ("What should we do on pistol vs NRG?", None),
+    ("what's the weather in Paris?", None),
+])
+def test_glossary_finds_the_concept(text, entry):
+    from clutchiq.v2 import glossary
+    assert glossary.lookup(q(text)) == entry
+    assert glossary.lookup(q(text, LAB)) == entry
+
+
+def test_glossary_answers_offline_in_both_languages_with_the_label(monkeypatch):
+    from clutchiq.v2 import glossary
+    monkeypatch.setattr(tools, "catalog", lambda: CAT)
+    sent = _llm(monkeypatch, "Trades should happen within 3 seconds.")
+    out = chat.answer("How do trades work in VALORANT?", {}, [])
+    assert sent == [] and out["mode"] == "facts" and out["intent"] == "glossary" and out["source"] == "offline"
+    assert out["answer"] == texts.T["en"]["general_prefix"] + " " + glossary.text("trades", "en")
+    out = chat.answer("Cum funcționează trade-urile în VALORANT?", {}, [])
+    assert out["answer"] == texts.T["ro"]["general_prefix"] + " " + glossary.text("trades", "ro")
+    out = chat.answer("and what does a controller do?", {}, turns("How do trades work in VALORANT?"))
+    assert out["intent"] == "glossary" and "Omen" in out["answer"] and "KAY/O" in out["answer"]
+
+
+def test_glossary_has_ten_concepts_in_both_languages_without_numbers():
+    import re
+    from clutchiq.v2 import glossary
+    assert {"trades", "economy", "roles", "retakes", "post_plant", "lurking", "entry", "utility", "operator", "pistol"} <= set(glossary.ENTRIES)
+    for key in glossary.ENTRIES:
+        for lang in ("en", "ro"):
+            body = glossary.text(key, lang)
+            assert 150 < len(body) < 900 and not re.search(r"\d", body), (key, lang)
+        assert nlu.detect_lang(glossary.text(key, "ro")) == "ro" and nlu.detect_lang(glossary.text(key, "en")) == "en", key
+
+
+def test_glossary_review_doc_is_up_to_date():
+    from pathlib import Path
+    from clutchiq.v2 import glossary
+    doc = Path(__file__).resolve().parent.parent / "docs" / "ai" / "glossary-review.md"
+    assert doc.read_text(encoding="utf-8") == glossary.review_markdown(), "run: python -m clutchiq.v2.glossary"
+
+
+# ------------------------------------------------------------------ roles: "their duelist" from the comps data
+def test_role_table_matches_the_web_app():
+    import re
+    from pathlib import Path
+    from clutchiq.v2 import roles
+    js = (Path(__file__).resolve().parent.parent / "web" / "app.js").read_text(encoding="utf-8")
+    table = re.search(r"const AGENT_ROLE = \{(.*?)\};", js, re.S).group(1)
+    web = {a: {"D": "duelist", "I": "initiator", "C": "controller", "S": "sentinel"}[r] for a, r in re.findall(r"(\w+): \"(\w)\"", table)}
+    assert web == roles.ROLE
+    assert roles.ROLE["jett"] == "duelist" and roles.ROLE["kayo"] == "initiator" and roles.ROLE["omen"] == "controller"
+    assert roles.ROLE["killjoy"] == "sentinel" and set(roles.ROLE.values()) == set(roles.ROLES)
+
+
+@pytest.mark.parametrize("text,role", [
+    ("what about their duelist?", "duelist"), ("who is NRG's duelist?", "duelist"), ("cine e duelistul lor?", "duelist"),
+    ("who plays controller for NRG?", "controller"), ("who is their initiator", "initiator"), ("și inițiatorul lor?", "initiator"),
+    ("NRG sentinel on Lotus?", "sentinel"), ("cine joacă santinela la NRG?", "sentinel"), ("what about Sentinels?", None),
+    ("who is the best player of NRG?", None),
+])
+def test_role_words(text, role):
+    from clutchiq.v2 import roles
+    assert roles.role_in(q(text)) == role
+
+
+_ROSTER = [
+    {"id": "900", "name": "star", "games": 6, "last": "2026-03-01",
+     "agents": [{"agent": "jett", "maps": 4, "won": 3, "win_rate": 0.75, "small_sample": False},
+                {"agent": "neon", "maps": 1, "won": 0, "win_rate": 0.0, "small_sample": True},
+                {"agent": "sova", "maps": 1, "won": 1, "win_rate": 1.0, "small_sample": True}]},
+    {"id": "901", "name": "brawk", "games": 6, "last": "2026-03-01",
+     "agents": [{"agent": "sova", "maps": 6, "won": 4, "win_rate": 0.667, "small_sample": False}]},
+    {"id": "902", "name": "Ethan", "games": 6, "last": "2026-03-01",
+     "agents": [{"agent": "kayo", "maps": 4, "won": 2, "win_rate": 0.5, "small_sample": False},
+                {"agent": "breach", "maps": 2, "won": 2, "win_rate": 1.0, "small_sample": True}]},
+    {"id": "903", "name": "s0m", "games": 6, "last": "2026-03-01",
+     "agents": [{"agent": "omen", "maps": 6, "won": 4, "win_rate": 0.667, "small_sample": False}]},
+    {"id": "904", "name": "mada", "games": 6, "last": "2026-02-20",
+     "agents": [{"agent": "raze", "maps": 2, "won": 1, "win_rate": 0.5, "small_sample": True},
+                {"agent": "killjoy", "maps": 4, "won": 2, "win_rate": 0.5, "small_sample": False}]},
+    {"id": "905", "name": "oldduelist", "games": 30, "last": "2025-01-01",
+     "agents": [{"agent": "jett", "maps": 30, "won": 20, "win_rate": 0.667, "small_sample": False}]},
+]
+
+
+@pytest.fixture
+def fake_roster(monkeypatch):
+    calls = []
+
+    def team_comps(tid, mp, limit=40):
+        calls.append((tid, mp))
+        return {"team": tid, "name": CAT.team_name(tid), "map": mp, "games": 6, "comps": [], "players": _ROSTER, "by_map": []}
+    monkeypatch.setattr(intents.comps, "team_comps", team_comps)
+    monkeypatch.setattr(intents, "_name", lambda tid: CAT.team_name(tid))
+    monkeypatch.setattr(tools, "catalog", lambda: CAT)
+    return calls
+
+
+def test_their_duelist_is_answered_offline_from_the_comps_data(fake_roster):
+    r = ask("what about their duelist?", turns("who is the best player of NRG?"))
+    assert r.intent == "role" and fake_roster[-1] == ("97", None)
+    assert r.text.startswith("**NRG — duelist**") and "• **star**: Jett 4 (75%), Neon 1 (0%) — 5 of 6 maps" in r.text
+    assert "• **mada**: Raze 2 (50%) — 2 of 6 maps" in r.text and r.text.index("star") < r.text.index("mada")
+    assert "brawk" not in r.text and "Ethan" not in r.text and "s0m" not in r.text
+    assert "oldduelist" not in r.text                                          # not in the current roster
+    assert "Jett, Raze" in r.text                                              # which agents count as duelists
+
+
+def test_role_questions_in_romanian_with_a_team_map_or_screen(fake_roster):
+    r = ask("cine e duelistul lor?", turns("Cum îi batem pe NRG?"))
+    assert r.intent == "role" and r.text.startswith("**NRG — duelist**") and "5 din 6 hărți" in r.text
+    r = ask("who plays controller for NRG on Lotus?")
+    assert r.intent == "role" and fake_roster[-1] == ("97", "lotus") and "s0m" in r.text and "star" not in r.text
+    r = ask("și inițiatorul lor?", ctx=LAB)
+    assert r.intent == "role" and "**NRG — inițiator** pe Lotus" in r.text and "brawk" in r.text and "Ethan" in r.text
+    r = ask("what about their duelist?")                                       # no team anywhere: honest reply
+    assert r.intent == "help"
+    r = ask("what does a duelist do?", turns("who is the best player of NRG?"))
+    assert r.intent == "glossary"
+
+
+def test_why_and_sure_after_a_role_answer(fake_roster):
+    r = ask("why?", turns("who is the best player of NRG?", "what about their duelist?"))
+    assert r.intent == "followup_why" and "star: Jett 4 (75%), Neon 1 (0%) — 5 of 6 maps" in r.text
+    r = ask("are you sure?", turns("who is the best player of NRG?", "what about their duelist?"))
+    assert r.intent == "followup_sure" and "6 maps of NRG" in r.text and "Confidence: **medium**" in r.text
+
+
+# ------------------------------------------------------------------ Romanian plans: no English lines
+_KEYED = [
+    ("Pistol round", "defense", "pistol_defense", "pistol_defense_why", {"them": "NRG", "site": "B", "n": 5, "total": 7}),
+    ("Round 2 (you won pistol)", "both", "anti_force", "anti_force_why", {"force": "70%"}),
+    ("Gun rounds", "attack", "default_site_contest", "default_site_why",
+     {"site": "A", "expected": "58%", "post": "61%", "retake": "28%", "zone": "A Main"}),
+    ("Key players", "both", "star", "star_why", {"name": "star", "agents": "jett, neon", "zones": "A Main", "impact": "+4.3", "rounds": 210}),
+]
+
+
+@pytest.fixture
+def keyed_plan(monkeypatch, fake_plan):
+    from clutchiq import strategy
+    phases = [{"phase": ph, "side": side, "call": strategy.PHASE_TEXT[c].format(**a), "why": strategy.PHASE_TEXT[w].format(**a),
+               "confidence": "medium", "keys": [c, w], "args": a} for ph, side, c, w, a in _KEYED]
+    monkeypatch.setattr(intents.strategy, "game_plan", lambda us, them, mp, limit=30: {
+        "us": {"id": us, "name": "Cloud9", "games": 12}, "them": {"id": them, "name": "NRG", "games": 4}, "map": mp, "phases": phases})
+    return phases
+
+
+def test_romanian_plans_are_fully_in_romanian_with_the_same_numbers(keyed_plan):
+    from clutchiq.v2 import guard
+    en, ro = ask(PLAN_EN).text, ask(PLAN_RO).text
+    for p in keyed_plan:
+        assert p["call"] in en and p["why"] in en
+        assert p["call"] not in ro and p["why"] not in ro
+    assert "Puneți 3 pe B" in ro and "B în 5 din cele 7" in ro and "70%" in ro and "A Main" in ro
+    for line in ro.splitlines():
+        assert not re.search(r"\b(the|their|you|they|and|with|of|on)\b", line), line
+    assert sorted(guard.numbers(en.split("**", 2)[2])) == sorted(guard.numbers(ro.split("**", 2)[2]))
+    why = ask("de ce?", turns(PLAN_RO)).text
+    assert "B în 5 din cele 7" in why and keyed_plan[0]["why"] not in why
+
+
+def test_romanian_scouting_notes(monkeypatch):
+    from clutchiq import scouting
+    notes = [{"side": "defense", "priority": 1, "key": "lean_site", "args": {"team": "LOUD", "site": "A", "share": "64%"}},
+             {"side": "both", "priority": 2, "key": "operator_no_zones", "args": {"name": "cauanzin", "kills": 12}}]
+    for n in notes:
+        n["text"] = scouting.NOTES[n["key"]].format(**n["args"])
+    rep = {"games": 9, "record": {"won": 5, "lost": 4}, "game_plan": notes}
+    monkeypatch.setattr(intents, "_scout", lambda tid, mp: rep)
+    monkeypatch.setattr(intents, "_name", lambda tid: CAT.team_name(tid))
+    monkeypatch.setattr(intents.tools, "tool_map_pool", lambda tid: {"maps": []})
+    ro = intents.respond(q("Salut, cum îi putem bate pe LOUD?")).text
+    assert "LOUD plantează pe A în 64%" in ro and "12 kill-uri cu Operator" in ro and notes[0]["text"] not in ro
+    en = intents.respond(q("can you help me beat LOUD?")).text
+    assert notes[0]["text"] in en and notes[1]["text"] in en
+
+
+def test_engine_info_tells_the_chat_who_will_think(monkeypatch):
+    _llm(monkeypatch, "x")
+    assert chat.engine_info() == {"engine": "Ollama", "model": chat.LOCAL_MODEL, "timeout": 60}
+    _llm(monkeypatch, "x", engine="claude")
+    assert chat.engine_info()["engine"] == "Claude"
+    _llm(monkeypatch, "x", engine="none")
+    assert chat.engine_info() == {"engine": "Offline", "model": None, "timeout": None}
 
 
 def test_offline_engine_uses_history_when_no_model_runs(monkeypatch, fake_plan):
@@ -393,7 +686,7 @@ def test_offline_engine_uses_history_when_no_model_runs(monkeypatch, fake_plan):
     monkeypatch.delenv("CLUTCHIQ_LLM_URL", raising=False)
     monkeypatch.setattr(chat, "_local_available", lambda: False)
     out = chat.answer("why?", {}, turns(PLAN_EN))
-    assert out["source"] == "offline" and out["engine"] == "Offline"
+    assert out["source"] == "offline" and out["engine"] == "Offline" and out["fallback"] is None
     assert _PHASES[0]["why"] in out["answer"]
 
 

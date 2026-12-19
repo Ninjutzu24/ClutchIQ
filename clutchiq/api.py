@@ -155,6 +155,13 @@ def ask(payload: dict = Body(...)):
     return chat.answer(payload.get("message", ""), payload.get("context") or {}, payload.get("history"))
 
 
+@app.get("/api/chat/engine")
+def chat_engine():
+    """Which model will answer the next question, so the chat can show "Thinking with Ollama…"."""
+    info = getattr(chat, "engine_info", None)
+    return info() if info else {"engine": "Offline", "model": None, "timeout": None}
+
+
 @app.get("/api/images")
 def images():
     """Optional images the team adds themselves (see web/img/README.md)."""
