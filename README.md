@@ -121,6 +121,10 @@ The project is developed in PyCharm / IntelliJ IDEA with the Python plugin, usin
 
 Match data provided by GRID. Map callout coordinates from the community [valorant-api.com](https://valorant-api.com). VALORANT is a trademark of Riot Games, Inc. This project is not endorsed by Riot Games and uses no Riot artwork.
 
+## Team
+
+ClutchIQ was built by **Andrei Roman** ([@Ninjutzu24](https://github.com/Ninjutzu24)) and **Bianca Andreica** ([@bianca-andreica](https://github.com/bianca-andreica)), students at Politehnica University of Timișoara.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
