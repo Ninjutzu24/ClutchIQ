@@ -348,3 +348,115 @@ def test_v2_explanations_match_v1_on_real_data():
                 total += 1
                 same += (a["tag"], a["tip"], a["nearest_m"]) == (b["tag"], b["tip"], b["nearest_m"])
     assert total and same / total >= 0.98
+
+
+# ------------------------------------------------------------------ team compositions
+from clutchiq import comps
+
+CORE = {"p1": "omen", "p2": "sova", "p3": "jett", "p4": "killjoy", "p5": "kayo"}
+
+
+def _comp_game(date, winner, agents=None, extra=None, map_name="lotus", gid="g"):
+    """A synthetic (series, game) pair: team A plays `agents` (pid -> agent), team B mirrors with 'b' players."""
+    agents = agents or CORE
+    players = {pid: {"name": pid.upper(), "team": "A", "agent": ag} for pid, ag in agents.items()}
+    players.update({f"b{i}": {"name": f"b{i}", "team": "B", "agent": "astra"} for i in range(5)})
+    rounds = [{"n": n, "players": dict(players)} for n in range(1, 6)]
+    if extra:                                  # a sub who only played one round
+        rounds[-1]["players"] = {**{k: v for k, v in players.items() if k != "p5"},
+                                 extra: {"name": extra.upper(), "team": "A", "agent": "neon"}}
+    return {"series_id": f"s{date}", "date": date}, {"game_id": gid, "map": map_name, "teams": {"A": "Alpha", "B": "Beta"},
+                                                      "winner": winner, "rounds": rounds}
+
+
+def test_comps_lineup_keeps_the_five_who_played_most_rounds():
+    _, g = _comp_game("2026-01-01", "A", extra="sub")
+    lineup = comps.game_lineup(g, "A")
+    assert set(lineup) == set(CORE) and lineup["p5"]["agent"] == "kayo"
+    assert comps.comp_of(lineup) == ("jett", "kayo", "killjoy", "omen", "sova")   # sorted
+    assert comps.comp_of({k: v for k, v in list(lineup.items())[:4]}) is None      # not a full comp
+    assert comps.game_lineup(g, "nobody") == {}
+
+
+def test_comps_summary_counts_games_wins_and_last_date():
+    viper = dict(CORE, p4="viper")
+    games = [_comp_game("2026-01-01", "A"), _comp_game("2026-02-01", "B"), _comp_game("2026-03-01", "A"),
+             _comp_game("2026-03-05", "A", agents=viper)]
+    s = comps.summarize(games, "A")
+    assert s["games"] == 4
+    top, second = s["comps"]
+    assert top["agents"] == ["jett", "kayo", "killjoy", "omen", "sova"]
+    assert (top["games"], top["won"], top["lost"], top["win_rate"], top["last"]) == (3, 2, 1, 0.667, "2026-03-01")
+    assert top["share"] == 0.75 and not top["small_sample"]
+    assert second["agents"] == ["jett", "kayo", "omen", "sova", "viper"] and second["small_sample"]
+
+
+def test_comps_ties_go_to_the_most_recent_comp():
+    viper = dict(CORE, p4="viper")
+    s = comps.summarize([_comp_game("2026-01-01", "A"), _comp_game("2026-02-01", "B", agents=viper)], "A")
+    assert s["comps"][0]["agents"][-1] == "viper"
+
+
+def test_comps_player_agent_pools():
+    games = [_comp_game("2026-01-01", "A"), _comp_game("2026-02-01", "B"),
+             _comp_game("2026-03-01", "A", agents=dict(CORE, p4="viper"))]
+    s = comps.summarize(games, "A")
+    p4 = next(p for p in s["players"] if p["id"] == "p4")
+    assert p4["name"] == "P4" and p4["games"] == 3
+    assert p4["agents"] == [
+        {"agent": "killjoy", "maps": 2, "won": 1, "win_rate": 0.5, "small_sample": True},
+        {"agent": "viper", "maps": 1, "won": 1, "win_rate": 1.0, "small_sample": True},
+    ]
+    assert len(s["players"]) == 5 and all(p["agents"] for p in s["players"])
+
+
+def test_comps_by_map_and_empty_input():
+    games = [_comp_game("2026-01-01", "A"), _comp_game("2026-02-01", "A", map_name="haven"),
+             _comp_game("2026-03-01", "B", map_name="haven")]
+    by = comps.by_map(games, "A")
+    assert [m["map"] for m in by] == ["haven", "lotus"]
+    assert by[0]["games"] == 2 and by[0]["comps"][0]["won"] == 1
+    assert comps.summarize([], "A") == {"games": 0, "comps": [], "players": []}
+
+
+def test_comps_expected_picks_the_most_played_comp(monkeypatch):
+    theirs = {"team": "B", "name": "Beta", "map": "lotus", "games": 4, "players": [],
+              "comps": [{"agents": ["a"], "games": 3, "small_sample": False}, {"agents": ["b"], "games": 1, "small_sample": True}]}
+    ours = {"team": "A", "name": "Alpha", "map": "lotus", "games": 2, "players": [],
+            "comps": [{"agents": ["c"], "games": 2, "small_sample": True}]}
+    monkeypatch.setattr(comps, "team_comps", lambda t, m, limit=40: theirs if t == "B" else ours)
+    e = comps.expected_comp("A", "B", "lotus")
+    assert e["them"]["comp"]["agents"] == ["a"] and e["them"]["alternatives"][0]["agents"] == ["b"]
+    assert e["us"]["comps"] == ours["comps"] and e["map"] == "lotus"
+    monkeypatch.setattr(comps, "team_comps", lambda t, m, limit=40: dict(theirs, comps=[], games=0))
+    assert comps.expected_comp("A", "B", "lotus")["them"]["comp"] is None
+
+
+# ------------------------------------------------------------------ assistant tools: sample sizes for "are you sure?"
+def test_confidence_levels_follow_the_plan_rule():
+    from clutchiq.v2 import tools
+    assert [tools.confidence(n) for n in (0, 5, 6, 14, 15, 40)] == ["low", "low", "medium", "medium", "high", "high"]
+
+
+def test_tool_game_plan_reports_its_sample(monkeypatch):
+    from clutchiq.v2 import nlu, tools
+    cat = nlu.Catalog({"1": {"id": "1", "name": "Alpha", "games": 9}, "2": {"id": "2", "name": "Beta", "games": 3}}, {})
+    plan = {"us": {"id": "1", "name": "Alpha", "games": 9}, "them": {"id": "2", "name": "Beta", "games": 3}, "map": "lotus",
+            "phases": [{"phase": "Pistol round", "side": "defense", "call": "c", "why": "w", "confidence": "low"}],
+            "attack_plan": [], "defense_plan": [], "works": [], "fails": []}
+    monkeypatch.setattr(tools, "catalog", lambda: cat)
+    monkeypatch.setattr(tools.strategy, "game_plan", lambda a, b, m: plan)
+    out = tools.tool_game_plan("Alpha", "Beta", "lotus")
+    assert out["sample"] == {"map": "lotus", "us_maps": 9, "them_maps": 3, "confidence": "low"}
+    assert out["phases"][0]["why"] == "w" and out["phases"][0]["confidence"] == "low"
+
+
+def test_comps_on_real_data():
+    games = _real_games(1)
+    s, g = games[0]
+    team = next(iter(g["teams"]))
+    rep = comps.team_comps(team, g["map"])
+    assert rep["games"] >= 1 and rep["comps"]
+    assert all(len(c["agents"]) == 5 and c["agents"] == sorted(c["agents"]) for c in rep["comps"])
+    assert sum(c["games"] for c in rep["comps"]) <= rep["games"]
+    assert comps.team_comps(team, None)["by_map"]

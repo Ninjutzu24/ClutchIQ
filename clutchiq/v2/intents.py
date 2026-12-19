@@ -4,15 +4,19 @@ An intent is a name, a predicate over a parsed `Query` (nlu.py) and a handler th
 with the analysis tools. `respond()` tries the intents in registration order; the first whose
 predicate matches and whose handler returns text wins (a handler may return None to let the next
 intent try). Registration order is the priority order, and `help` is the final catch-all.
+
+Some intents also register an evidence function (`@evidence`): the reasons and the sample behind
+their answer, used by the follow-ups "why?" and "are you sure?" (followup.py).
 """
 from __future__ import annotations
 
 import random
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Callable
 
-from .. import scouting, strategy
+from .. import comps, scouting, strategy
 from . import playerreview, tools
 from .nlu import Query, display_name
 from .texts import L
@@ -32,6 +36,8 @@ PISTOL = r"pistol"
 ROUND_TWO = r"\beco\b|anti-?eco|round 2|runda 2|force"
 WORKS = r"what works|works for|ce (ne |le |îi |ii )?merge|merge bine|nu merge|doesn'?t work"
 SUMMARY = r"summary|rezumat|why did we|de ce am|\blost\b|\blose\b|pierdut|\bwon\b|câștigat|castigat|this map|harta asta|meciul"
+COMPS = r"\bcomps?\b|\bcompositions?\b|\bline-?ups?\b|\bagen[țt](s|i|ii|ul)?\b|\bcompozi[țt]i"
+OURS = r"\b(we|us|our|noi|ne|nostr\w*)\b"
 
 
 @dataclass(frozen=True)
@@ -47,7 +53,19 @@ class Reply:
     text: str
 
 
+@dataclass(frozen=True)
+class Evidence:
+    """What an answer was based on: its reasons, one sentence about the sample, and the sample size
+    (None when the answer is about recorded facts, e.g. one round). `calls` counts the confidence
+    levels of a plan's calls."""
+    why: list
+    sample: str
+    n: int | None = None
+    calls: dict | None = None
+
+
 INTENTS: list[Intent] = []
+EVIDENCE: dict = {}
 
 
 def intent(name: str, when: Callable[[Query], bool]):
@@ -56,6 +74,46 @@ def intent(name: str, when: Callable[[Query], bool]):
         INTENTS.append(Intent(name, when, handle))
         return handle
     return register
+
+
+def evidence(name: str):
+    """Register the decorated function as the evidence of intent `name`."""
+    def register(fn):
+        EVIDENCE[name] = fn
+        return fn
+    return register
+
+
+def evidence_for(q: Query) -> "Evidence | None":
+    """The evidence behind the answer `respond(q)` gives (None for small talk and help)."""
+    for i in INTENTS:
+        if i.when(q):
+            fn = EVIDENCE.get(i.name)
+            if fn is None:
+                return None
+            ev = fn(q)
+            if ev is not None:
+                return ev
+    return None
+
+
+def suggestions(ctx: dict, lang: str) -> list:
+    """Three questions that fit the page the user is on (the same ideas as the chat chips)."""
+    t, c = L(lang), ctx or {}
+    mp = c.get("map", "").title()
+    out = []
+    if c.get("player"):
+        out.append(t["s_player"].format(p=c["player"]))
+    if c.get("series_id"):
+        out += [t["s_lost"], t["s_round"]]
+    if c.get("opponent") and mp and c.get("team_id"):
+        out.append(t["s_beat_map"].format(o=c["opponent"], m=mp))
+    if c.get("team_id") and mp:
+        out.append(t["s_works"].format(m=mp))
+    if c.get("opponent"):
+        out += [t["s_pick"].format(o=c["opponent"]), t["s_beat"].format(o=c["opponent"])]
+    out += t["s_generic"]
+    return list(dict.fromkeys(out))[:3]
 
 
 def classify(q: Query) -> str:
@@ -101,13 +159,75 @@ def _default_map(us, them):
     return pool[0]["map"] if pool else None
 
 
+def _comp_team(q: Query):
+    """The team a comp question is about: the one named, else ours ('what do we play'), else the opponent."""
+    if q.teams:
+        return q.teams[0]
+    return q.us if q.us and q.has(OURS) else q.them
+
+
+def _agents(agents) -> str:
+    return ", ".join(a.title() for a in agents)
+
+
+def _side(p: dict, t: dict) -> str:
+    return t["side_both"] if p["side"] == "both" else t[f"side_{p['side']}"]
+
+
 def _phases(phases: list, lang: str) -> str:
     t = L(lang)
-    out = []
-    for p in phases:
-        side = t["side_both"] if p["side"] == "both" else t[f"side_{p['side']}"]
-        out.append(t["phase"].format(name=t["phases"].get(p["phase"], p["phase"]), side=side, call=p["call"], why=p["why"]))
-    return "\n".join(out)
+    return "\n".join(t["phase"].format(name=t["phases"].get(p["phase"], p["phase"]), side=_side(p, t), call=p["call"], why=p["why"])
+                     for p in phases)
+
+
+def _plan_for(q: Query):
+    """(map, note about an automatically chosen map, plan) for a game-plan question; plan is None without a map."""
+    mp, note = q.map, ""
+    if not mp:
+        mp = _default_map(q.us, q.them)
+        if not mp:
+            return None, "", None
+        note = L(q.lang)["auto_map"].format(m=mp.title())
+    return mp, note, strategy.game_plan(q.us, q.them, mp)
+
+
+def _plan_phases(q: Query, plan: dict) -> list:
+    """The phases the question asks about: pistol (+ round 2), round 2 only, or all."""
+    phases = plan["phases"]
+    if q.has(PISTOL):
+        return [p for p in phases if p["phase"].startswith(("Pistol", "Round 2"))]
+    if q.has(ROUND_TWO):
+        return [p for p in phases if p["phase"].startswith("Round 2")]
+    return phases
+
+
+def _pct(x) -> str:
+    return f"{x:.0%}" if x is not None else "—"
+
+
+def _scout_sample(q: Query, tid, rep) -> str:
+    t = L(q.lang)
+    return t["ev_scout"].format(g=rep["games"], t=_name(tid), m=t["on_map"].format(m=q.map.title()) if q.map else "",
+                                w=rep["record"]["won"], l=rep["record"]["lost"])
+
+
+def _scout_evidence(q: Query, tid) -> "Evidence | None":
+    """The tendencies a scouting answer is built from."""
+    rep = _scout(tid, q.map)
+    if rep is None:
+        return None
+    t = L(q.lang)
+    a, d, e = rep["attack"], rep["defense"], rep["economy"]
+    why = []
+    if a.get("rounds"):
+        why.append(t["ev_attack"].format(r=_pct(a["round_win"]), n=a["rounds"], p=_pct(a["plant_rate"])))
+    why += [t["ev_site"].format(s=s["site"], k=s["plants"], sh=_pct(s["share"]), w=_pct(s["post_plant_win"])) for s in a.get("sites", [])[:3]]
+    if d.get("rounds"):
+        why.append(t["ev_defense"].format(r=_pct(d["round_win"]), n=d["rounds"]))
+    why += [t["ev_retake"].format(s=s["site"], w=_pct(s["retake_win"]), n=s["rounds"]) for s in d.get("retakes", [])[:2]]
+    if e.get("pistol_lost"):
+        why.append(t["ev_force"].format(f=_pct(e["force_after_pistol_loss"]), n=e["pistol_lost"]))
+    return Evidence(why, _scout_sample(q, tid, rep), rep["games"])
 
 
 # ------------------------------------------------------------------ small talk
@@ -152,6 +272,19 @@ def explain_round(q: Query):
     return head + "\n\n" + "\n".join("• " + line for line in d["timeline"])
 
 
+@evidence("explain_round")
+def explain_round_evidence(q: Query):
+    if not q.series:
+        return None
+    sid, gid = q.series
+    team = q.ctx.get("team_id")
+    n = q.round_n if q.round_n is not None else tools.tool_match_summary(sid, gid, team)["most_important_round"]
+    d = tools.tool_explain_round(sid, gid, n, team)
+    if "error" in d:
+        return None
+    return Evidence(d["timeline"], L(q.lang)["ev_round"].format(n=d["round"], a=_pct(d["start_win_chance"]), b=_pct(d["peak_win_chance"])))
+
+
 @intent("my_mistakes", lambda q: q.has(MISTAKES) and bool(q.player_or_ctx) and bool(q.series))
 def my_mistakes(q: Query):
     t = L(q.lang)
@@ -166,7 +299,56 @@ def my_mistakes(q: Query):
     return "\n".join(out)
 
 
+@evidence("my_mistakes")
+def my_mistakes_evidence(q: Query):
+    t = L(q.lang)
+    try:
+        d = tools.tool_player_moments(*q.series, q.player_or_ctx)
+    except (KeyError, StopIteration):
+        return None
+    why = [f"{t['round_word']} {m['round']}" + (f" · {m['zone']}" if m.get("zone") else "") + f": {m['facts']}" for m in d["costly_moments"][:3]]
+    return Evidence(why + d["patterns"], t["ev_moments"].format(n=d["name"]))
+
+
 # ------------------------------------------------------------------ players and teams
+
+@intent("comps", lambda q: q.has(COMPS) and bool(_comp_team(q)))
+def team_comps(q: Query):
+    t = L(q.lang)
+    team = _comp_team(q)
+    rep = comps.team_comps(team, q.map)
+    if not rep["games"]:
+        return _no_games(q, team, q.map)
+    small = lambda c: t["small"] if c["small_sample"] else ""
+    if q.map:
+        lines = [t["comps_head"].format(t=_name(team), m=q.map.title(), g=rep["games"])]
+        lines += ["• " + t["comp_line"].format(c=_agents(c["agents"]), n=c["games"], w=c["won"], r=f"{c['win_rate']:.0%}", d=c["last"])
+                  + small(c) for c in rep["comps"][:3]] or [t["no_comp"]]
+    else:
+        lines = [t["comps_head_all"].format(t=_name(team), g=rep["games"])]
+        lines += [t["comp_map_line"].format(m=m["map"].title(), n=m["games"], c=_agents(m["comps"][0]["agents"])) + small(m["comps"][0])
+                  for m in rep["by_map"][:6] if m["comps"]] or [t["no_comp"]]
+    lines.append("\n" + t["pools_head"])
+    lines += [t["pool_line"].format(n=p["name"], x=", ".join(f"{a['agent'].title()} {a['maps']} ({a['win_rate']:.0%})" for a in p["agents"][:3]))
+              for p in rep["players"][:5]]
+    return "\n".join(lines)
+
+
+@evidence("comps")
+def comps_evidence(q: Query):
+    t = L(q.lang)
+    team = _comp_team(q)
+    rep = comps.team_comps(team, q.map)
+    if not rep["games"]:
+        return None
+    if q.map:
+        why = [t["comp_line"].format(c=_agents(c["agents"]), n=c["games"], w=c["won"], r=_pct(c["win_rate"]), d=c["last"]) for c in rep["comps"][:3]]
+    else:
+        why = [t["comp_map_line"].format(m=m["map"].title(), n=m["games"], c=_agents(m["comps"][0]["agents"]))[2:]
+               for m in rep["by_map"][:6] if m["comps"]]
+    return Evidence(why, t["ev_comps"].format(g=rep["games"], t=_name(team), m=t["on_map"].format(m=q.map.title()) if q.map else ""),
+                    rep["games"])
+
 
 @intent("player_profile", lambda q: bool(q.player) and not q.teams)
 def player_profile(q: Query):
@@ -182,6 +364,16 @@ def player_profile(q: Query):
     return "\n".join(out)
 
 
+@evidence("player_profile")
+def player_profile_evidence(q: Query):
+    t = L(q.lang)
+    p = playerreview.player_profile(q.player, 10)
+    why = [f"{m['label']}: {m['n']}" for m in p["mistake_types"][:3]]
+    why += [f"{z['zone']}: {z['n']}" for z in p["death_zones"][:3]]
+    why += [f"{m['map'].title()}: {m['impact']:+.1f}" for m in p["by_map"][:3]]
+    return Evidence(why, t["ev_profile"].format(g=len(p["games"]), n=p["name"]), len(p["games"]))
+
+
 @intent("best_players", lambda q: bool(q.teams) and q.has(BEST))
 def best_players(q: Query):
     t = L(q.lang)
@@ -194,15 +386,33 @@ def best_players(q: Query):
         for x in top])
 
 
-@intent("map_pick", lambda q: q.has(MAP_PICK) and bool(q.them))
-def map_pick(q: Query):
+@evidence("best_players")
+def best_players_evidence(q: Query):
     t = L(q.lang)
+    rep = _scout(q.teams[0], q.map)
+    if rep is None:
+        return None
+    top = sorted(rep["players"], key=lambda x: -x["impact"])[:3]
+    why = [t["ev_top"].format(n=x["name"], i=x["impact"], r=x["rounds"], w=x["opening_kills"], l=x["opening_deaths"]) for x in top]
+    return Evidence(why, _scout_sample(q, q.teams[0], rep), rep["games"])
+
+
+def _pick_maps(q: Query):
+    """(maps with enough games, their best, their worst) for a pick/ban question, or None."""
     pool = tools.tool_map_pool(q.them).get("maps") or []
     ms = [m for m in pool if m["played"] >= 3] or [m for m in pool if m["played"] >= 2]
     if not ms:
         return None
-    best = max(ms, key=lambda m: (m["win_rate"], m["played"]))
-    worst = min(ms, key=lambda m: m["win_rate"])
+    return ms, max(ms, key=lambda m: (m["win_rate"], m["played"])), min(ms, key=lambda m: m["win_rate"])
+
+
+@intent("map_pick", lambda q: q.has(MAP_PICK) and bool(q.them))
+def map_pick(q: Query):
+    t = L(q.lang)
+    picked = _pick_maps(q)
+    if not picked:
+        return None
+    ms, best, worst = picked
     lines = [t["maps_head"].format(t=_name(q.them))]
     lines += [f"• {m['map'].title()}: {m['won']}/{m['played']} ({m['win_rate']:.0%})" for m in ms[:8]]
     lines.append("\n" + t["ban"].format(b=best["map"].title(), bw=best["won"], bn=best["played"],
@@ -210,25 +420,41 @@ def map_pick(q: Query):
     return "\n".join(lines)
 
 
+@evidence("map_pick")
+def map_pick_evidence(q: Query):
+    picked = _pick_maps(q)
+    if not picked:
+        return None
+    ms, best, worst = picked
+    why = [f"{m['map'].title()}: {m['won']}/{m['played']} ({_pct(m['win_rate'])})" for m in ms[:8]]
+    sample = L(q.lang)["ev_pool"].format(g=sum(m["played"] for m in ms), t=_name(q.them), b=best["map"].title(), bn=best["played"],
+                                         p=worst["map"].title(), pn=worst["played"])
+    return Evidence(why, sample, min(best["played"], worst["played"]))
+
+
 @intent("game_plan", lambda q: q.has(PLAN) and bool(q.them) and bool(q.us) and q.us != q.them)
 def game_plan(q: Query):
     t = L(q.lang)
-    mp, note = q.map, ""
-    if not mp:
-        mp = _default_map(q.us, q.them)
-        if not mp:
-            return t["which_map"].format(t=_name(q.them))
-        note = t["auto_map"].format(m=mp.title())
-    plan = strategy.game_plan(q.us, q.them, mp)
+    mp, note, plan = _plan_for(q)
+    if plan is None:
+        return t["which_map"].format(t=_name(q.them))
     if plan.get("error"):
         common = ", ".join(m["map"].title() for m in plan["common_maps"][:4]) or "—"
         return t["plan_nodata"].format(a=_name(q.us), b=_name(q.them), m=mp.title(), c=common)
-    phases = plan["phases"]
-    if q.has(PISTOL):
-        phases = [p for p in phases if p["phase"].startswith(("Pistol", "Round 2"))]
-    elif q.has(ROUND_TWO):
-        phases = [p for p in phases if p["phase"].startswith("Round 2")]
-    return t["plan_head"].format(a=_name(q.us), b=_name(q.them), m=mp.title()) + note + _phases(phases, q.lang)
+    return t["plan_head"].format(a=_name(q.us), b=_name(q.them), m=mp.title()) + note + _phases(_plan_phases(q, plan), q.lang)
+
+
+@evidence("game_plan")
+def game_plan_evidence(q: Query):
+    t = L(q.lang)
+    mp, _, plan = _plan_for(q)
+    if plan is None or plan.get("error"):
+        return None
+    phases = _plan_phases(q, plan)
+    why = [f"**{t['phases'].get(p['phase'], p['phase'])}** ({_side(p, t)}): {p['why']}" for p in phases]
+    a, b = plan["us"]["games"], plan["them"]["games"]
+    sample = t["ev_plan"].format(a=a, us=display_name(plan["us"]["name"]), b=b, them=display_name(plan["them"]["name"]), m=mp.title())
+    return Evidence(why, sample, min(a, b), dict(Counter(p.get("confidence", "low") for p in phases)))
 
 
 @intent("scout", lambda q: q.has(PLAN) and bool(q.them))
@@ -249,6 +475,11 @@ def scout(q: Query):
     return "\n".join(lines)
 
 
+@evidence("scout")
+def scout_evidence(q: Query):
+    return _scout_evidence(q, q.them)
+
+
 @intent("what_works", lambda q: q.has(WORKS))
 def what_works(q: Query):
     t = L(q.lang)
@@ -260,6 +491,15 @@ def what_works(q: Query):
     s = strategy.team_strategies(team, q.map)
     return (f"{t['works']}\n" + "\n".join("• " + w for w in s["works"] or [t["none"]])
             + f"\n\n{t['fails']}\n" + "\n".join("• " + f for f in s["fails"] or [t["none"]]))
+
+
+@evidence("what_works")
+def what_works_evidence(q: Query):
+    team = q.teams[0] if q.teams else q.us
+    if not team or not q.map:
+        return None
+    s = strategy.team_strategies(team, q.map)
+    return Evidence(s["works"] + s["fails"], L(q.lang)["ev_works"].format(g=s["games"], t=_name(team), m=q.map.title()), s["games"])
 
 
 @intent("match_summary", lambda q: bool(q.series) and q.has(SUMMARY))
@@ -276,6 +516,14 @@ def match_summary(q: Query):
     return "\n".join(lines)
 
 
+@evidence("match_summary")
+def match_summary_evidence(q: Query):
+    t = L(q.lang)
+    d = tools.tool_match_summary(*q.series, q.ctx.get("team_id"))
+    why = d["insights"][:6] + ([t["thrown_rounds"].format(x=", ".join(map(str, d["thrown_rounds"])))[2:]] if d["thrown_rounds"] else [])
+    return Evidence(why, t["ev_map"].format(r=sum(d["score"].values())))
+
+
 @intent("team_overview", lambda q: bool(q.teams))
 def team_overview(q: Query):
     t = L(q.lang)
@@ -285,6 +533,12 @@ def team_overview(q: Query):
     return t["beat_head"].format(t=_name(q.teams[0]), m=_on_map(q, q.map)) + "\n" + "\n".join("• " + p["text"] for p in rep["game_plan"][:5])
 
 
+@evidence("team_overview")
+def team_overview_evidence(q: Query):
+    return _scout_evidence(q, q.teams[0])
+
+
 @intent("help", lambda q: True)
 def help_(q: Query):
-    return L(q.lang)["help"] + L(q.lang)["llm_hint"]
+    """Anything else: say honestly that this needs an AI model, and offer three questions for this page."""
+    return L(q.lang)["unknown"] + "\n" + "\n".join("• " + s for s in suggestions(q.ctx, q.lang))
